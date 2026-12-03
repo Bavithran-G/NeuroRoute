@@ -1,9 +1,11 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import Layout from "./components/layout/Layout";
+import { Toasts } from "./components/shared/ui";
 import Analytics from "./pages/Analytics";
 import ExecutionMonitor, { MonitorIndex } from "./pages/ExecutionMonitor";
 import ExecutionResults from "./pages/ExecutionResults";
 import History from "./pages/History";
+import Landing from "./pages/Landing";
 import NewRequest from "./pages/NewRequest";
 import NotFound from "./pages/NotFound";
 import Overview from "./pages/Overview";
@@ -12,8 +14,22 @@ import Settings from "./pages/Settings";
 import StrategyInspector from "./pages/StrategyInspector";
 import StrategyWorkspace, { WorkspaceIndex } from "./pages/StrategyWorkspace";
 import Understanding from "./pages/Understanding";
+import { useUI } from "./stores/ui";
 
 export function AppRoutes() {
+  const user = useUI((s) => s.user);
+
+  if (!user) {
+    return (
+      <>
+        <Routes>
+          <Route path="*" element={<Landing />} />
+        </Routes>
+        <Toasts />
+      </>
+    );
+  }
+
   return (
     <Routes>
       <Route element={<Layout />}>

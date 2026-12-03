@@ -1,5 +1,5 @@
 import {
-  Activity, BarChart3, Boxes, ChevronsLeft, ChevronsRight, GitCompareArrows, History, LayoutDashboard, Menu, PlusCircle, Settings, X,
+  Activity, BarChart3, Boxes, ChevronsLeft, ChevronsRight, GitCompareArrows, History, LayoutDashboard, LogOut, Menu, PlusCircle, Settings, X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
@@ -53,7 +53,7 @@ function useMode() {
 
 function SidebarBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   const mode = useMode();
-  const { toggleCollapsed } = useUI();
+  const { toggleCollapsed, user, signOut } = useUI();
   return (
     <div className="flex h-full flex-col">
       <div className={`flex items-center gap-2.5 px-4 h-16 border-b border-ink-600/70 ${collapsed ? "justify-center px-0" : ""}`}>
@@ -89,6 +89,24 @@ function SidebarBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate
               <span className="text-lav-200 font-medium">{mode === "deterministic-demo" ? "Deterministic mode" : mode === "llm-enabled" ? "LLM providers enabled" : "Backend offline"}</span>
             </div>
             {mode === "deterministic-demo" && <div className="text-mute-dim mt-0.5">No LLM configured — local components only.</div>}
+          </div>
+        )}
+        {user && (
+          <div className={`flex items-center gap-2 rounded-lg border border-ink-600/70 bg-ink-850 px-2.5 py-2 ${collapsed ? "justify-center px-0" : "justify-between"}`}>
+            {!collapsed && (
+              <div className="min-w-0">
+                <div className="truncate text-[12px] font-medium text-lav-50">{user.name}</div>
+                <div className="truncate text-[10.5px] text-mute-dim">{user.email}</div>
+              </div>
+            )}
+            <button
+              onClick={signOut}
+              title="Sign out"
+              aria-label="Sign out"
+              className="rounded-md p-1.5 text-mute-dim hover:text-lav-50 hover:bg-ink-750 shrink-0"
+            >
+              <LogOut size={14} />
+            </button>
           </div>
         )}
         <button onClick={toggleCollapsed} className="hidden lg:flex w-full items-center justify-center gap-2 rounded-lg py-1.5 text-[12px] text-mute-dim hover:text-lav-200 hover:bg-ink-750" aria-label="Toggle sidebar">

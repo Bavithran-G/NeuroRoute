@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { AppRoutes } from "../App";
 import FlowGraph from "../components/graph/FlowGraph";
 import Analytics from "../pages/Analytics";
 import ExecutionResults from "../pages/ExecutionResults";
 import NewRequest from "../pages/NewRequest";
 import StrategyWorkspace from "../pages/StrategyWorkspace";
+import { useUI } from "../stores/ui";
 import { layoutDag } from "../utils/graphLayout";
 import { mockFetch, node, strategy } from "./fixtures";
 
@@ -109,5 +111,39 @@ describe("Analytics", () => {
     fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(calls.some((c) => c.url.includes("status=failed"))).toBe(true));
+  });
+});
+
+describe("Landing & Auth Gate", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    useUI.setState({ user: null });
+  });
+
+  it("shows the landing page first and enters the platform after sign up", async () => {
+    mockFetch({
+      "/api/providers/health": { mode: "deterministic-demo", providers: {} },
+      "/api/analytics/overview": { total_executions: 0, successful_executions: 0, completed_with_warnings: 0, failed_executions: 0, cancelled_executions: 0, success_rate: 0, avg_execution_ms: 0, total_tokens_processed: 0, avg_tokens_per_execution: 0, llm_tokens_provider_reported: 0, actual_cost_usd: 0, estimated_cost_usd: 0, replanning_events: 0, executions_with_replanning: 0, recent_replans: [], strategy_distribution: {}, status_distribution: {}, model_usage: {} },
+      "/api/requests": [],
+      "/api/executions": [],
+    });
+    render(<MemoryRouter initialEntries={["/"]}><AppRoutes /></MemoryRouter>);
+
+    // Landing page shows product name, logo, tagline, and Sign In / Sign Up
+    expect(screen.getByLabelText("NeuroRoute logo")).toBeInTheDocument();
+    expect(screen.getByText(/Don't just route intelligence/i)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Sign In" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Sign Up" })).toBeInTheDocument();
+
+    // Switch to Sign Up and create an account
+    fireEvent.click(screen.getByRole("tab", { name: "Sign Up" }));
+    fireEvent.change(screen.getByLabelText("Full Name"), { target: { value: "Ada Lovelace" } });
+    fireEvent.change(screen.getByLabelText("Email Address"), { target: { value: "ada@neuroroute.ai" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
+    fireEvent.click(screen.getByRole("button", { name: /Create Account/i }));
+
+    // Now inside the main platform layout
+    await waitFor(() => expect(screen.getByText("Ada Lovelace")).toBeInTheDocument());
+    expect(screen.getByText("ada@neuroroute.ai")).toBeInTheDocument();
   });
 });
