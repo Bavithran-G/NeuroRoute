@@ -58,12 +58,13 @@ export interface Metrics {
   validation_depth: string; validators: string[]; complexity: string;
   privacy: { label: string; cloud_nodes: string[] };
   processing_modes: { llm_nodes: string[]; deterministic_nodes: string[] };
+  proposal?: Json | null;
   constraint_violations?: string[]; recommendation_reason?: string; generation_notes?: string[]; graph_warnings?: string[];
 }
 
 export interface Strategy {
   id: number; request_id: number; batch: number; name: string; description: string; strategy_type: string; objective: string;
-  metrics: Metrics; policy: Json; is_recommended: boolean; approved_at: string | null; created_at: string;
+  metrics: Metrics; proposal?: Json | null; policy: Json; is_recommended: boolean; approved_at: string | null; created_at: string;
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
   request?: RequestRecord; executions?: ExecutionRecord[];
 }

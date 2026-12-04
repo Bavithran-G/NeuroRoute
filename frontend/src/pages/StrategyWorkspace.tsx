@@ -116,6 +116,26 @@ export default function StrategyWorkspace() {
       )}
       {data.notes.map((n) => <Notice key={n} kind="info">{n}</Notice>)}
 
+      {(() => {
+        const rec = data.strategies.find((s) => s.is_recommended) ?? data.strategies[0];
+        const prop = rec?.proposal;
+        if (!prop) return null;
+        const pc = prop.planning_consumption;
+        return (
+          <div className="panel p-4 space-y-2 border-ink-600/90" data-testid="phase1-summary">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-lav-50">Phase 1 Proposal Ready (Pre-Execution)</span>
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                <Chip>domain: {prop.domain}</Chip>
+                <Chip>complexity: {prop.solution_complexity}</Chip>
+                {pc && <Chip>planning: {pc.provider}/{pc.model} · {pc.total_tokens} tok · {ms(pc.latency_ms)}</Chip>}
+              </div>
+            </div>
+            <p className="text-[12.5px] text-mute line-clamp-2">{prop.architecture_narrative}</p>
+          </div>
+        );
+      })()}
+
       <div className={`grid gap-4 ${data.strategies.length === 1 ? "max-w-md" : data.strategies.length === 2 ? "md:grid-cols-2" : "md:grid-cols-2 xl:grid-cols-3"}`}>
         {data.strategies.map((s) => <StrategyCard key={s.id} s={s} maxLatency={maxLatency} onSelect={() => nav(`/strategies/${s.id}`)} />)}
       </div>

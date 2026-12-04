@@ -1,9 +1,9 @@
-import { ArrowLeft, FlaskConical, ListOrdered, Loader2, PlayCircle, ShieldCheck, Workflow } from "lucide-react";
+import { ArrowLeft, Brain, FlaskConical, ListOrdered, Loader2, PlayCircle, ShieldCheck, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import FlowGraph from "../components/graph/FlowGraph";
 import NodeDetails from "../components/graph/NodeDetails";
-import { Chip, ErrorBox, ExecStatus, KV, Notice, PageHeader, Panel, SkeletonPage, Tabs } from "../components/shared/ui";
+import { Chip, ErrorBox, ExecStatus, KV, Markdown, Notice, PageHeader, Panel, SkeletonPage, Tabs } from "../components/shared/ui";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
 import { useUI } from "../stores/ui";
@@ -18,6 +18,7 @@ export default function StrategyInspector() {
   const { data: s, error, loading, reload } = useAsync(() => api.getStrategy(id), [id]);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<"graph" | "sequence">("graph");
+  const [planTab, setPlanTab] = useState<"solution" | "arch" | "resources" | "planning">("solution");
   const [faults, setFaults] = useState({ fail_primary_extraction: false, degrade_retrieval: false });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -106,6 +107,89 @@ export default function StrategyInspector() {
               <p className="text-[11.5px] text-mute-dim mt-2">By approving you permit these policy-bounded recoveries. Every modification is recorded and shown; the original strategy is never altered.</p>
             </Panel>
           </div>
+          {s.proposal && (
+            <Panel
+              title={<span className="flex items-center gap-2"><Brain size={15} className="text-violet-soft" /> Phase 1 Proposal &amp; Resource Plan (Pre-Execution)</span>}
+              actions={<Tabs value={planTab} onChange={setPlanTab} items={[
+                { id: "solution", label: "Solution & Roadmap" },
+                { id: "arch", label: "Architecture & Workflow" },
+                { id: "resources", label: "Projected Resources" },
+                { id: "planning", label: "Planning Consumption" },
+              ]} />}
+            >
+              {planTab === "solution" && (
+                <div className="space-y-4">
+                  <div className="grid sm:grid-cols-3 gap-2.5 text-[12px]">
+                    <div className="rounded-lg border border-ink-600 bg-ink-900/70 p-2.5"><div className="label">Domain</div><div className="mono text-lav-50 mt-0.5">{s.proposal.domain}</div></div>
+                    <div className="rounded-lg border border-ink-600 bg-ink-900/70 p-2.5"><div className="label">Proposed Complexity</div><div className="mono text-lav-50 mt-0.5">{s.proposal.solution_complexity}</div></div>
+                    <div className="rounded-lg border border-ink-600 bg-ink-900/70 p-2.5"><div className="label">Expected Output</div><div className="text-lav-50 mt-0.5 truncate">{s.proposal.input_understanding?.expected_output}</div></div>
+                  </div>
+                  <Markdown text={s.proposal.proposed_solution_markdown || ""} />
+                  {s.proposal.roadmap?.length > 0 && (
+                    <div>
+                      <div className="label mb-2">Implementation Workflow Steps</div>
+                      <ol className="space-y-1.5 text-[12.5px] text-lav-200 list-decimal pl-5">
+                        {s.proposal.roadmap.map((r: any) => (
+                          <li key={r.step}><span className="text-lav-50 font-medium">{r.name}</span> <span className="mono text-mute-dim">({r.capability})</span> — {r.rationale}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+                </div>
+              )}
+              {planTab === "arch" && (
+                <div className="space-y-4">
+                  <div>
+                    <div className="label mb-1">Recommended Architecture</div>
+                    <p className="text-[12.5px] text-mute mb-2">{s.proposal.architecture_narrative}</p>
+                    {s.proposal.architecture_mermaid ? (
+                      <Markdown text={`\`\`\`mermaid\n${s.proposal.architecture_mermaid}\n\`\`\``} />
+                    ) : (
+                      <Notice kind="info">Not applicable: this request is direct/single-step and does not require a multi-component architecture.</Notice>
+                    )}
+                  </div>
+                  <div>
+                    <div className="label mb-1">Proposed Implementation Workflow</div>
+                    <Markdown text={`\`\`\`mermaid\n${s.proposal.workflow_mermaid}\n\`\`\``} />
+                  </div>
+                  <div>
+                    <div className="label mb-1">Planned Execution Graph</div>
+                    <Markdown text={`\`\`\`mermaid\n${s.proposal.execution_graph_mermaid}\n\`\`\``} />
+                  </div>
+                </div>
+              )}
+              {planTab === "resources" && (
+                <div className="space-y-3">
+                  <Notice kind="info">Projected Solution Requirements (Estimated) — strictly separated from Phase 1 planning consumption and Phase 2 actual execution.</Notice>
+                  {!s.proposal.projected_resources?.applicable ? (
+                    <div className="text-sm text-mute">{s.proposal.projected_resources?.reason}</div>
+                  ) : (
+                    <>
+                      <p className="text-[12px] text-mute">{s.proposal.projected_resources.assumptions}</p>
+                      <KV k="Development effort" v={s.proposal.projected_resources.dev_effort} />
+                      <KV k="Dev-assistance LLM budget" v={s.proposal.projected_resources.dev_llm_tokens} />
+                      <KV k="Expected runtime tokens" v={s.proposal.projected_resources.runtime_tokens} />
+                      <KV k="Compute (CPU / GPU / RAM)" v={s.proposal.projected_resources.compute} />
+                      <KV k="Latency / Throughput" v={s.proposal.projected_resources.latency} />
+                      <KV k="Concurrency" v={s.proposal.projected_resources.concurrency} />
+                      <KV k="Operating cost (Low / Expected / High)" v={`${s.proposal.projected_resources.cost?.low} / ${s.proposal.projected_resources.cost?.expected} / ${s.proposal.projected_resources.cost?.high}`} mono />
+                    </>
+                  )}
+                </div>
+              )}
+              {planTab === "planning" && (
+                <div className="space-y-2">
+                  <Notice kind="info">Actual resources consumed by NeuroRoute while generating this Phase 1 proposal.</Notice>
+                  <KV k="Planning mode" v={s.proposal.planning_consumption?.mode} mono />
+                  <KV k="Planning provider / model" v={`${s.proposal.planning_consumption?.provider} / ${s.proposal.planning_consumption?.model}`} mono />
+                  <KV k="Planning API calls" v={s.proposal.planning_consumption?.api_calls ?? 0} mono />
+                  <KV k="Planning tokens (in / out / total)" v={`${s.proposal.planning_consumption?.input_tokens ?? 0} / ${s.proposal.planning_consumption?.output_tokens ?? 0} / ${s.proposal.planning_consumption?.total_tokens ?? 0}`} mono />
+                  <KV k="Planning latency" v={ms(s.proposal.planning_consumption?.latency_ms)} mono />
+                  <KV k="Planning API cost" v={s.proposal.planning_consumption?.cost_usd != null ? usd(s.proposal.planning_consumption.cost_usd, true) : "Unavailable"} mono />
+                </div>
+              )}
+            </Panel>
+          )}
         </div>
 
         <div className="space-y-4">
@@ -135,7 +219,7 @@ export default function StrategyInspector() {
             </label>
           </Panel>
           {err && <Notice kind="bad">{err}</Notice>}
-          <button className="btn-primary w-full py-3 text-[14px]" onClick={approveAndRun} disabled={busy} data-testid="approve-execute">
+          <button className="btn-primary w-full py-3 text-[14px]" onClick={approveAndRun} disabled={busy || (s.proposal != null && !s.proposal.ready)} data-testid="approve-execute">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <PlayCircle size={16} />} Approve &amp; Execute Strategy
           </button>
           {s.approved_at && <div className="text-[11.5px] text-mute-dim text-center">Previously approved {new Date(s.approved_at).toLocaleString()}</div>}

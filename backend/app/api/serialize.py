@@ -30,8 +30,8 @@ def _comp(cid: str) -> dict:
 
 def strategy(s: Strategy, with_graph: bool = True) -> dict:
     d = {"id": s.id, "request_id": s.request_id, "batch": s.generation_batch, "name": s.name, "description": s.description, "strategy_type": s.strategy_type,
-         "objective": s.objective, "metrics": s.comparison_metrics, "policy": s.policy, "is_recommended": s.is_recommended,
-         "approved_at": iso(s.approved_at), "created_at": iso(s.created_at)}
+         "objective": s.objective, "metrics": s.comparison_metrics, "proposal": (s.comparison_metrics or {}).get("proposal"), "policy": s.policy,
+         "is_recommended": s.is_recommended, "approved_at": iso(s.approved_at), "created_at": iso(s.created_at)}
     if with_graph:
         d["graph"] = strategy_graph(s)
     return d

@@ -246,11 +246,27 @@ def verify_math(ctx: OpContext) -> OpResult:
 def generate_text(ctx: OpContext) -> OpResult:
     req = require(ctx, "request")
     if ctx.component.model_type == "llm":
-        from app.services.providers.llm_service import complete
+        from app.services.providers.llm_service import complete_with_fallback
 
-        res = complete(ctx.component, "You are a precise technical writer. Use Markdown headings.", req["text"])
-        return OpResult({"draft": {"markdown": res.text, "method": ctx.component.id}}, input_tokens=res.input_tokens, output_tokens=res.output_tokens,
-                        token_source="provider_reported", processing_mode="llm")
+        interp = req.get("interpretation") or {}
+        cat = interp.get("task_category", "general_generation")
+        complexity = interp.get("complexity", "medium")
+        sys_prompt = (
+            "You are NeuroRoute's principal solutions architect and technical writer. "
+            "Produce a clear, accurate, domain-tailored Markdown response for the user's request. "
+            "Match the depth to the task complexity (" + str(complexity) + ", category=" + str(cat) + "): "
+            "for simple questions give a concise direct answer; for engineering, ML, or business design problems "
+            "provide concrete components, trade-offs, technology choices, implementation steps, and realistic resource assumptions. "
+            "Never invent fake runtime measurements or claim unverified live tool outputs."
+        )
+        res = complete_with_fallback(ctx.component, sys_prompt, req["text"], max_tokens=1800)
+        return OpResult(
+            {"draft": {"markdown": res.text, "method": f"{res.provider}/{res.model}"}},
+            input_tokens=res.input_tokens,
+            output_tokens=res.output_tokens,
+            token_source="provider_reported",
+            processing_mode="llm",
+        )
     filler = {"compare", "comparison", "versus", "vs", "write", "draft", "explain", "describe", "generate", "create", "approaches", "please"}
     terms = [t for t in tx.key_terms(req["text"], 12) if t not in filler][:8]
     parts = re.split(r"\b(?:vs\.?|versus|and|or)\b|,", req["text"])

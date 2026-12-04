@@ -115,13 +115,44 @@ def generate_strategies(db: Session, req: Request) -> tuple[list[Strategy], list
         rows.append(row)
         metrics[row.id] = m
     best, reason, violations = strategy_comparator.recommend(metrics, {r.id: r.name for r in rows}, interp.constraints)
-    for r in rows:
+    from app.services.intelligence.universal_solution import build_phase1_proposal
+
+    all_summary = [
+        {
+            "id": r.id,
+            "name": r.name,
+            "strategy_type": r.strategy_type,
+            "quality_score": (metrics[r.id].get("quality") or {}).get("score"),
+            "estimated_latency_ms": (metrics[r.id].get("latency_ms") or {}).get("critical_path"),
+            "estimated_cost_usd": (metrics[r.id].get("cost_usd") or {}).get("value"),
+        }
+        for r in rows
+    ]
+    # Phase 1: Generate the complete proposed solution, architecture, workflow, projected resources,
+    # and planning consumption BEFORE Execute is ever clicked.
+    primary_spec = next((sp for r, sp in zip(rows, specs) if r.id == best), specs[0])
+    primary_proposal = build_phase1_proposal(req.original_request, interp.model_dump(), primary_spec, all_summary, reason)
+
+    for r, sp in zip(rows, specs):
         m = dict(r.comparison_metrics)
         m["constraint_violations"] = violations.get(r.id, [])
         m["generation_notes"] = notes
         if r.id == best:
             r.is_recommended = True
             m["recommendation_reason"] = reason
+            m["proposal"] = primary_proposal
+        else:
+            # Share the Phase-1 LLM proposal & planning consumption while tailoring the strategy's own execution graph & tech table
+            from app.services.intelligence.universal_solution import _strategy_spec_mermaid
+
+            m["proposal"] = {
+                **primary_proposal,
+                "execution_graph_mermaid": _strategy_spec_mermaid(sp),
+                "technologies": [
+                    {"node": n.name, "operator": n.operator, "component": n.component_id, "rationale": n.rationale}
+                    for n in sp.nodes
+                ],
+            }
         r.comparison_metrics = m
     req.status = "strategies_ready"
     return rows, notes, reason

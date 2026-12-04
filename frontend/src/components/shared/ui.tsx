@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Info, X, XCircle, type LucideIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import mermaid from "mermaid";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useUI } from "../../stores/ui";
@@ -153,10 +154,93 @@ export function Notice({ kind = "info", children }: { kind?: "info" | "warn" | "
   );
 }
 
+let mermaidReady = false;
+function initMermaid() {
+  if (mermaidReady) return;
+  mermaidReady = true;
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: "dark",
+    securityLevel: "strict",
+    themeVariables: {
+      darkMode: true,
+      background: "#0D0B18",
+      primaryColor: "#19152A",
+      primaryTextColor: "#F5F3FF",
+      primaryBorderColor: "#8B5CF6",
+      lineColor: "#A78BFA",
+      secondaryColor: "#131020",
+      tertiaryColor: "#211B36",
+      fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
+      fontSize: "13px",
+    },
+  });
+}
+
+function MermaidBlock({ chart }: { chart: string }) {
+  const uid = useId().replace(/:/g, "_");
+  const [svg, setSvg] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setFailed(false);
+    try {
+      initMermaid();
+      mermaid
+        .render(`nr_mmd_${uid}`, chart)
+        .then(({ svg: rendered }) => {
+          if (!cancelled) setSvg(rendered);
+        })
+        .catch(() => {
+          if (!cancelled) setFailed(true);
+        });
+    } catch {
+      setFailed(true);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [chart, uid]);
+
+  if (failed || !svg) {
+    return (
+      <pre className="my-3 overflow-x-auto rounded-lg border border-ink-600 bg-ink-900 p-3 font-mono text-[12px] text-lav-200" data-testid="mermaid-fallback">
+        <code>{chart}</code>
+      </pre>
+    );
+  }
+  return (
+    <div
+      className="my-3 overflow-x-auto rounded-xl border border-ink-600/80 bg-ink-900/90 p-4 flex justify-center"
+      data-testid="mermaid-diagram"
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+}
+
 export function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ sub: ({ children }) => <sub>{children}</sub> }} skipHtml={false}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          sub: ({ children }) => <sub>{children}</sub>,
+          code({ className, children, ...props }) {
+            const match = /language-(\w+)/.exec(className || "");
+            const raw = String(children).replace(/\n$/, "");
+            if (match?.[1] === "mermaid") {
+              return <MermaidBlock chart={raw} />;
+            }
+            return (
+              <code className={className} {...props}>
+                {children}
+              </code>
+            );
+          },
+        }}
+        skipHtml={false}
+      >
         {text.replace(/<sub>(.*?)<\/sub>/g, "_$1_")}
       </ReactMarkdown>
     </div>

@@ -54,3 +54,29 @@ def classify(text: str, attachment_kinds: list[str], extraction_fields: list[str
     scores = {k: round(v / total, 3) for k, v in sorted(raw.items(), key=lambda kv: -kv[1]) if v > 0}
     best = max(raw, key=raw.get)
     return best, scores, " + ".join(basis)
+
+
+DOMAIN_CUES: dict[str, tuple[str, ...]] = {
+    "audio_processing": ("audio", "speech", "speaker diarization", "diarization", "transcrib", "whisper", "asr", "podcast", "voice", "acoustic"),
+    "image_understanding": ("image", "vision", "ocr", "object detection", "segmentation", "photo", "screenshot", "visual", "multimodal"),
+    "machine_learning": ("machine learning", "deep learning", "neural", "model training", "fine-tune", "finetune", "classifier", "transformer", "llm", "rag", "embedding", "pytorch", "tensorflow", "inference pipeline"),
+    "software_development": ("api", "microservice", "backend", "frontend", "react", "fastapi", "python", "typescript", "golang", "database", "sql", "redis", "docker", "kubernetes", "rate limiter", "architecture", "rest", "graphql", "system design", "software"),
+    "business_planning": ("business plan", "go-to-market", "gtm", "pricing", "revenue", "startup", "saas", "market", "tam", "sam", "som", "financial", "monetiz", "roadmap", "kpi", "roi"),
+}
+
+
+def detect_domain(text: str, attachment_kinds: list[str], task_category: str) -> str:
+    """Detect the high-level domain for universal solution framing."""
+    if task_category == "mathematical_computation":
+        return "mathematical"
+    if task_category == "data_analysis" or "csv" in attachment_kinds:
+        return "data_analysis"
+    if "pdf" in attachment_kinds or "text" in attachment_kinds or task_category in ("document_analysis", "research_report", "summarization", "information_extraction"):
+        return "research_paper"
+    low = text.lower()
+    best_domain, best_hits = "general_knowledge", 0
+    for domain, cues in DOMAIN_CUES.items():
+        hits = sum(1 for c in cues if c in low)
+        if hits > best_hits:
+            best_domain, best_hits = domain, hits
+    return best_domain

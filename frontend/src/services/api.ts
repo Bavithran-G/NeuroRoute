@@ -83,6 +83,8 @@ export const api = {
   getStrategy: (id: number) => call<Strategy>(`/strategies/${id}`),
   compare: (ids: number[]) => call<{ recommended_id: number | null; recommendation: string; table: Json[]; node_differences: Record<string, string[]>; shared_operations: string[]; violations: Record<string, string[]> }>("/strategies/compare", json("POST", { strategy_ids: ids })),
   approve: (id: number) => call<{ strategy_id: number; approved_at: string; checks: string[]; warnings: string[] }>(`/strategies/${id}/approve`, { method: "POST" }),
+  reviseStrategy: (id: number, body: { proposed_solution_markdown?: string; objective?: string }) =>
+    call<Strategy>(`/strategies/${id}/revise`, json("POST", body)),
   execute: (strategy_id: number, test_faults: Json = {}) => call<ExecutionRecord>("/executions", json("POST", { strategy_id, test_faults })),
   listExecutions: (status?: string) => call<ExecutionRecord[]>(`/executions${qs({ status })}`),
   getExecution: (id: number) => call<ExecutionRecord>(`/executions/${id}`),

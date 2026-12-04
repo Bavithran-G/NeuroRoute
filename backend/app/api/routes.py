@@ -349,6 +349,8 @@ def compare(body: CompareBody, user: User = Depends(auth.require_user), db: Sess
 @router.post("/strategies/{sid}/approve")
 def approve(sid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
     s = _strategy(db, user, sid)
+    if not ((s.comparison_metrics or {}).get("proposal") or {}).get("ready"):
+        raise HTTPException(409, detail="Phase 1 planning proposal is not ready for this strategy")
     spec = workflow.spec_from_db(s)
     try:
         warnings = validate_spec(spec)
@@ -359,6 +361,30 @@ def approve(sid: int, user: User = Depends(auth.require_user), db: Session = Dep
     db.commit()
     return {"strategy_id": s.id, "approved_at": ser.iso(s.approved_at), "checks": ["graph is acyclic", "single entry node and final output sink",
             "all input contracts satisfied by upstream outputs", "all components usable or have usable fallbacks"], "warnings": warnings}
+
+
+class ReviseBody(BaseModel):
+    proposed_solution_markdown: str | None = None
+    objective: str | None = None
+
+
+@router.post("/strategies/{sid}/revise")
+def revise_strategy(sid: int, body: ReviseBody, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    """Update proposal details and reset approval so the user must re-approve before execution."""
+    s = _strategy(db, user, sid)
+    metrics = dict(s.comparison_metrics or {})
+    prop = dict(metrics.get("proposal") or {})
+    if body.proposed_solution_markdown is not None:
+        prop["proposed_solution_markdown"] = body.proposed_solution_markdown
+    if body.objective is not None:
+        s.objective = body.objective
+        prop.setdefault("input_understanding", {})["primary_objective"] = body.objective
+    metrics["proposal"] = prop
+    s.comparison_metrics = metrics
+    s.approved_at = None
+    s.request.status = "strategies_ready"
+    db.commit()
+    return ser.strategy(s)
 
 
 # ------------------------------------------------------------------ executions

@@ -5,6 +5,7 @@ import FlowGraph from "../components/graph/FlowGraph";
 import Analytics from "../pages/Analytics";
 import ExecutionResults from "../pages/ExecutionResults";
 import NewRequest from "../pages/NewRequest";
+import StrategyInspector from "../pages/StrategyInspector";
 import StrategyWorkspace from "../pages/StrategyWorkspace";
 import { useUI } from "../stores/ui";
 import { layoutDag } from "../utils/graphLayout";
@@ -146,5 +147,93 @@ describe("Landing & Auth Gate", () => {
     // Now inside the main platform layout
     await waitFor(() => expect(screen.getByText("Ada Lovelace")).toBeInTheDocument());
     expect(screen.getByText("ada@neuroroute.ai")).toBeInTheDocument();
+  });
+});
+
+describe("Universal Result Rendering", () => {
+  it("renders Universal Output Contract sections and mermaid diagrams in ExecutionResults", async () => {
+    const md = [
+      "# Solution",
+      "## A. Input Understanding",
+      "- **Domain:** `software_development`",
+      "## E. Recommended Architecture",
+      "```mermaid",
+      "flowchart LR",
+      '  A["Client"] --> B["API"]',
+      "```",
+      "## K. Actual NeuroRoute Execution Analytics",
+      "| Metric | Measured Value |",
+      "|---|---|",
+      "| LLM API Calls | 0 |",
+    ].join("\n");
+    mockFetch({
+      "/api/executions/9/result": {
+        status: "completed",
+        confidence_state: "Verified",
+        error_message: null,
+        result: { markdown: md, json: { a: 1 }, charts: [] },
+        explain: { why_strategy: "ok", why_models: [], why_operations: [], why_failures: [], why_replanning: [], limitations: [], validation: [] },
+      },
+      "/api/executions/9/trace": { redacted: false, nodes: [] },
+      "/api/executions/9": {
+        id: 9, request_id: 1, strategy_id: 2, strategy_name: "Balanced", strategy_type: "balanced", status: "completed",
+        control: "run", test_faults: {}, total_duration_ms: 42, confidence_state: "Verified", request_text: "Design API",
+        created_at: "", nodes: [], edges: [], replans: [], validations: [],
+        telemetry: { tokens_in: 0, tokens_out: 0, llm_tokens: 0, actual_cost: 0, estimated_cost: 0, estimated_latency_ms: 40, node_calls: 1, failed_calls: 0 },
+      },
+    });
+    render(<MemoryRouter initialEntries={["/executions/9/results"]}><Routes><Route path="/executions/:id/results" element={<ExecutionResults />} /></Routes></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText("A. Input Understanding")).toBeInTheDocument());
+    expect(screen.getByText("E. Recommended Architecture")).toBeInTheDocument();
+    expect(screen.getByText("K. Actual NeuroRoute Execution Analytics")).toBeInTheDocument();
+  });
+
+  it("displays Phase 1 Proposal, Projected Resources, and Planning Consumption before Execute", async () => {
+    const s = {
+      ...strategy(15, "Balanced Solution", "balanced", true),
+      proposal: {
+        ready: true,
+        domain: "audio_processing",
+        solution_complexity: "high",
+        input_understanding: { expected_output: "Structured Markdown report" },
+        proposed_solution_markdown: "### Diarization Plan\nUse VAD + ECAPA-TDNN embeddings.",
+        architecture_narrative: "Streaming audio pipeline",
+        architecture_mermaid: 'flowchart LR\n  A["Audio"] --> B["Diarization"]',
+        workflow_mermaid: 'flowchart TD\n  S1["Ingest"] --> S2["Run"]',
+        execution_graph_mermaid: 'flowchart LR\n  N1["Input"] --> N2["Output"]',
+        roadmap: [{ step: 1, name: "VAD", capability: "audio", rationale: "Segment speech" }],
+        projected_resources: {
+          applicable: true,
+          assumptions: "10 concurrent streams",
+          dev_effort: "24-55 engineering hours",
+          dev_llm_tokens: "200k tokens",
+          runtime_tokens: "0-1k/min",
+          compute: "1x T4 GPU",
+          latency: "0.2x RTF",
+          concurrency: "10 streams",
+          cost: { low: "$30/mo", expected: "$140/mo", high: "$700/mo" },
+        },
+        planning_consumption: {
+          mode: "llm",
+          provider: "gemini",
+          model: "gemini-2.5-flash",
+          api_calls: 1,
+          input_tokens: 120,
+          output_tokens: 450,
+          total_tokens: 570,
+          latency_ms: 820,
+          cost_usd: null,
+        },
+      },
+    };
+    mockFetch({ "/api/strategies/15": s });
+    render(<MemoryRouter initialEntries={["/strategies/15"]}><Routes><Route path="/strategies/:id" element={<StrategyInspector />} /></Routes></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText(/Phase 1 Proposal & Resource Plan/i)).toBeInTheDocument());
+    expect(screen.getByText(/Use VAD \+ ECAPA-TDNN embeddings/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Projected Resources" }));
+    expect(screen.getByText("1x T4 GPU")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Planning Consumption" }));
+    expect(screen.getByText("gemini / gemini-2.5-flash")).toBeInTheDocument();
+    expect(screen.getByTestId("approve-execute")).not.toBeDisabled();
   });
 });

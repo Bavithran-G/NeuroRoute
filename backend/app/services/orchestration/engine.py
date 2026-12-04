@@ -118,6 +118,7 @@ class ExecutionEngine:
             self.test_faults = dict(ex.test_faults or {})
             self.estimates = (ex.strategy.comparison_metrics or {}).get("nodes", {})
             self.request = {"text": req.original_request, "preferences": req.preferences, "output_requirements": req.output_requirements,
+                            "interpretation": req.structured_interpretation,
                             "attachments": [{"name": a.original_name, "path": a.stored_path, "kind": a.mime_kind} for a in req.attachments]}
             nodes, edges = {}, []
             for en in db.scalars(select(ExecutionNode).where(ExecutionNode.execution_id == self.eid).order_by(ExecutionNode.id)):
@@ -404,6 +405,14 @@ class ExecutionEngine:
             ex.completed_at = utcnow()
             ex.total_duration = total
             ex.confidence_state = conf["state"] if status != "failed" else "Failed"
+            if outs and ex.final_output_reference:
+                from app.services.intelligence.universal_solution import enrich_final_report
+
+                payload = db.get(NodePayload, ex.final_output_reference)
+                if payload and isinstance(payload.data, dict) and "result" in payload.data:
+                    payload.data = {
+                        "result": enrich_final_report(db, ex, self.g, self.request, self.estimates, payload.data["result"])
+                    }
         self.emit(f"execution_{'completed' if status.startswith('completed') else status}", None, status=status, total_duration_ms=round(total, 1), confidence=conf)
 
 
