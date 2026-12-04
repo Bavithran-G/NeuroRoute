@@ -17,8 +17,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from pydantic import BaseModel
+
 from app.schemas.core import EdgeSpec, NodeSpec, StrategySpec, TaskInterpretation
+from app.services.capabilities.catalog import components, usable
 from app.services.intelligence import model_selector as ms
+from app.services.orchestration.graph import GraphValidationError, validate_spec
+from app.services.providers import llm_service
 
 DOC_CATEGORIES = {"document_analysis", "research_report", "summarization", "information_extraction", "comparison", "general_generation"}
 
@@ -292,6 +297,54 @@ def signature(spec: StrategySpec) -> tuple:
             len(spec.edges))
 
 
+class _LLMStrategyBundle(BaseModel):
+    strategies: list[StrategySpec]
+
+
+def _llm_compose(interp: TaskInterpretation, fallback_specs: list[StrategySpec]) -> tuple[list[StrategySpec], str] | None:
+    privacy = interp.constraints.get("privacy", "standard")
+    llms = llm_service.usable_llms(privacy)
+    if not llms:
+        return None
+    comp = llms[0]
+    usable_comps = [
+        {"id": c.id, "operator": op, "type": c.model_type, "privacy": c.privacy, "tier": c.quality_tier}
+        for c in components() if usable(c)
+        for op in c.operators
+    ]
+    sys_prompt = (
+        "You are NeuroRoute's strategy architect. Given a TaskInterpretation and the genuinely available "
+        "components/operators, propose 2-3 genuinely different execution DAG strategies (e.g. balanced, "
+        "high_accuracy, cost_efficient). Every node must use a valid operator and component_id from the "
+        "registry, start with a single 'input' node (ingest_input) and end with 'output' (final_output), "
+        "and be acyclic. Return JSON matching {\"strategies\": [...]}."
+    )
+    user_prompt = (
+        f"TaskInterpretation: {interp.model_dump_json()}\n"
+        f"Usable registry pairs (sample): {usable_comps[:45]}\n"
+        f"Reference valid strategies you may adapt or redesign: {[s.model_dump() for s in fallback_specs[:2]]}"
+    )
+    try:
+        bundle, results = llm_service.structured_call(comp, sys_prompt, user_prompt, _LLMStrategyBundle, attempts=1, timeout=25)
+        valid: list[StrategySpec] = []
+        seen = set()
+        for spec in bundle.strategies:
+            try:
+                validate_spec(spec)
+            except GraphValidationError:
+                continue
+            sig = signature(spec)
+            if sig not in seen:
+                seen.add(sig)
+                valid.append(spec)
+        if len(valid) >= 2:
+            used = results[-1]
+            return valid[:3], f"Strategies composed with {used.provider}/{used.model} and validated against the component registry."
+    except Exception:
+        return None
+    return None
+
+
 def generate(interp: TaskInterpretation) -> tuple[list[StrategySpec], list[str]]:
     """Returns (strategies, notes). Raises ValueError when the request is blocked."""
     if interp.blocking_issues:
@@ -318,6 +371,13 @@ def generate(interp: TaskInterpretation) -> tuple[list[StrategySpec], list[str]]
             continue
         seen[sig] = s.name
         unique.append(s)
+
+    llm_out = _llm_compose(interp, unique)
+    if llm_out:
+        llm_specs, llm_note = llm_out
+        notes.insert(0, llm_note)
+        return llm_specs, notes
+
     if len(unique) == 1 and cat not in ("mathematical_computation",):
         notes.append("Only one viable strategy: no language model is configured, so every policy resolves to the same deterministic components "
                      "for this request type. Configure a provider in .env to unlock alternatives.")

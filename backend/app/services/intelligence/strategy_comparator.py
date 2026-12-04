@@ -19,26 +19,36 @@ from app.schemas.core import StrategySpec, TaskInterpretation
 from app.services.capabilities.catalog import component
 
 
-def calibration_from_history(db) -> dict[str, dict]:
+def calibration_from_history(db, user_id: int | None = None) -> dict[str, dict]:
     """ms per 1k tokens per component learned from persisted telemetry (measured)."""
     if db is None:
         return {}
     from sqlalchemy import func, select
 
-    from app.models.entities import Telemetry
+    from app.models.entities import Execution, Request, Telemetry
 
-    rows = db.execute(
+    q = (
         select(Telemetry.model, func.avg(Telemetry.duration), func.avg(Telemetry.input_tokens), func.count())
-        .where(Telemetry.success.is_(True)).group_by(Telemetry.model)
-    ).all()
+        .join(Execution, Telemetry.execution_id == Execution.id)
+        .join(Request, Execution.request_id == Request.id)
+        .where(Telemetry.success.is_(True))
+    )
+    if user_id is not None:
+        q = q.where(Request.user_id == user_id)
+    rows = db.execute(q.group_by(Telemetry.model)).all()
     out = {}
     for model, avg_ms, avg_tok, n in rows:
         if n >= 2 and avg_tok:
             out[model] = {"ms_per_1k": float(avg_ms) / max(float(avg_tok) / 1000, 0.05), "avg_ms": float(avg_ms), "samples": int(n)}
     # orchestration overhead per node (scheduling, persistence, events), measured from finished executions
-    from app.models.entities import Execution
-    exs = db.execute(select(Execution.id, Execution.total_duration).where(Execution.total_duration.is_not(None), Execution.status.like("completed%"))
-                     .order_by(Execution.id.desc()).limit(30)).all()
+    ex_q = (
+        select(Execution.id, Execution.total_duration)
+        .join(Request, Execution.request_id == Request.id)
+        .where(Execution.total_duration.is_not(None), Execution.status.like("completed%"))
+    )
+    if user_id is not None:
+        ex_q = ex_q.where(Request.user_id == user_id)
+    exs = db.execute(ex_q.order_by(Execution.id.desc()).limit(30)).all()
     per_node = []
     for eid, total in exs:
         r = db.execute(select(func.sum(Telemetry.duration), func.count(func.distinct(Telemetry.node_id))).where(Telemetry.execution_id == eid)).one()

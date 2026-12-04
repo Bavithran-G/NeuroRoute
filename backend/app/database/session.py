@@ -38,10 +38,30 @@ def configure(url: str) -> None:
     SessionLocal.configure(bind=engine)
 
 
+def _run_migrations() -> None:
+    """Apply idempotent schema migrations without dropping existing user data."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    if insp.has_table("users"):
+        cols = {c["name"] for c in insp.get_columns("users")}
+        if "is_demo" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE users ADD COLUMN is_demo BOOLEAN NOT NULL DEFAULT 0"))
+    if insp.has_table("model_providers"):
+        cols = {c["name"] for c in insp.get_columns("model_providers")}
+        with engine.begin() as conn:
+            if "context_limit" not in cols:
+                conn.execute(text("ALTER TABLE model_providers ADD COLUMN context_limit INTEGER"))
+            if "last_checked_at" not in cols:
+                conn.execute(text("ALTER TABLE model_providers ADD COLUMN last_checked_at DATETIME"))
+
+
 def init_db() -> None:
     from app.models import entities  # noqa: F401  (register models)
 
     Base.metadata.create_all(bind=engine)
+    _run_migrations()
 
 
 def get_db() -> Iterator[Session]:

@@ -53,8 +53,7 @@ See [`docs/demo-guide.md`](docs/demo-guide.md) for the full script.
 
 ## Deterministic mode vs. LLM mode
 
-The build environment had **no LLM credentials and no local model**. So by default NeuroRoute runs in
-**deterministic mode**, where every node is real local computation:
+Without configured API keys, NeuroRoute runs in **deterministic mode**, where every node is real local computation:
 
 - PDF extraction with pypdf, with PDFium as the fallback;
 - heading segmentation and sentence chunking;
@@ -67,9 +66,19 @@ The build environment had **no LLM credentials and no local model**. So by defau
 
 Results are labelled as non-LLM output everywhere: report provenance, trace badges, explainability and the sidebar.
 
-To enable language models, set keys in `.env` (see `.env.example`). The Anthropic, OpenAI-compatible and Ollama adapters are implemented,
-but **were not exercised against live APIs in this build**. Provider errors fall back to deterministic components.
+To enable real language models (including free-tier APIs), copy `.env.example` to `.env` and set keys for any of:
+- **Google Gemini** (`NEURO_GEMINI_API_KEY`, models: `gemini-2.5-flash`, `gemini-2.0-flash`)
+- **Groq** (`NEURO_GROQ_API_KEY`, models: `openai/gpt-oss-120b`, `openai/gpt-oss-20b`)
+- **Cloudflare Workers AI** (`NEURO_CLOUDFLARE_ACCOUNT_ID` + `NEURO_CLOUDFLARE_API_TOKEN`, models: `@cf/meta/llama-3.1-8b-instruct`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`)
+- **Anthropic** (`NEURO_ANTHROPIC_API_KEY`), **OpenAI-compatible** (`NEURO_OPENAI_API_KEY`), or **Local Ollama** (`NEURO_OLLAMA_HOST`)
+
+You can test live provider connectivity directly from the **Model & Capability Registry** page (`POST /api/providers/{provider}/test`). Provider errors and rate limits fall back cleanly to other available providers or deterministic components.
 Costs are computed only from prices you configure; nothing is guessed.
+
+## Multi-User Authentication & Data Isolation
+
+- **Registration & Login**: New users register via `/api/auth/register` (PBKDF2-HMAC-SHA256 password hashing) and authenticate via `/api/auth/login` using HTTP-only session cookies and Bearer tokens.
+- **Strict Isolation**: All requests, strategies, executions, events, uploaded files, and analytics are scoped to the authenticated `user_id`. Demo sessions (`/api/auth/demo`) create isolated ephemeral demo accounts labeled `DEMO` in the UI.
 
 ## Tests
 

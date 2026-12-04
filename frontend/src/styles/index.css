@@ -56,3 +56,40 @@ body {
 .md th { @apply text-left text-mute font-medium border-b border-ink-600 py-1.5 px-2; }
 .md td { @apply border-b border-ink-700 py-1.5 px-2 align-top; }
 .md strong { @apply text-lav-50; }
+
+/* Landing entrance & ambient motion */
+@keyframes nrLogoReveal {
+  from { opacity: 0; transform: translateY(10px) scale(0.94); filter: blur(4px); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+@keyframes nrFadeSlideUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes nrFloatSlow {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(24px, -18px, 0) scale(1.04); }
+}
+@keyframes nrFloatReverse {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-20px, 16px, 0) scale(1.05); }
+}
+
+.animate-nr-logo { animation: nrLogoReveal 0.65s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-nr-headline { animation: nrFadeSlideUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both; }
+.animate-nr-card { animation: nrFadeSlideUp 0.75s cubic-bezier(0.16, 1, 0.3, 1) 0.18s both; }
+.animate-nr-orb-1 { animation: nrFloatSlow 20s ease-in-out infinite; will-change: transform; }
+.animate-nr-orb-2 { animation: nrFloatReverse 24s ease-in-out infinite; will-change: transform; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-nr-logo,
+  .animate-nr-headline,
+  .animate-nr-card,
+  .animate-nr-orb-1,
+  .animate-nr-orb-2 {
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+    opacity: 1 !important;
+  }
+}

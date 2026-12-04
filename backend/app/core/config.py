@@ -49,6 +49,22 @@ class Settings:
     max_parallel_nodes: int = int(os.environ.get("NEURO_MAX_PARALLEL", "4"))
 
     # Provider credentials (never sent to the frontend)
+    gemini_api_key: str | None = field(default_factory=lambda: os.environ.get("NEURO_GEMINI_API_KEY") or None)
+    gemini_base_url: str = field(default_factory=lambda: os.environ.get("NEURO_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"))
+    gemini_models: list[str] = field(
+        default_factory=lambda: [m.strip() for m in os.environ.get("NEURO_GEMINI_MODELS", "gemini-2.5-flash,gemini-2.0-flash").split(",") if m.strip()]
+    )
+    groq_api_key: str | None = field(default_factory=lambda: os.environ.get("NEURO_GROQ_API_KEY") or None)
+    groq_base_url: str = field(default_factory=lambda: os.environ.get("NEURO_GROQ_BASE_URL", "https://api.groq.com/openai/v1"))
+    groq_models: list[str] = field(
+        default_factory=lambda: [m.strip() for m in os.environ.get("NEURO_GROQ_MODELS", "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",") if m.strip()]
+    )
+    cloudflare_account_id: str | None = field(default_factory=lambda: os.environ.get("NEURO_CLOUDFLARE_ACCOUNT_ID") or None)
+    cloudflare_api_token: str | None = field(default_factory=lambda: os.environ.get("NEURO_CLOUDFLARE_API_TOKEN") or None)
+    cloudflare_base_url: str = field(default_factory=lambda: os.environ.get("NEURO_CLOUDFLARE_BASE_URL", "https://api.cloudflare.com/client/v4"))
+    cloudflare_models: list[str] = field(
+        default_factory=lambda: [m.strip() for m in os.environ.get("NEURO_CLOUDFLARE_MODELS", "@cf/meta/llama-3.1-8b-instruct,@cf/meta/llama-3.3-70b-instruct-fp8-fast").split(",") if m.strip()]
+    )
     anthropic_api_key: str | None = field(default_factory=lambda: os.environ.get("NEURO_ANTHROPIC_API_KEY") or None)
     anthropic_base_url: str = field(default_factory=lambda: os.environ.get("NEURO_ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
     anthropic_models: list[str] = field(

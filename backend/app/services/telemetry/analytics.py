@@ -6,11 +6,25 @@ from datetime import datetime
 
 from sqlalchemy import select
 
-from app.models.entities import Execution, ExecutionNode, ReplanningEvent, Strategy, Telemetry
+from app.models.entities import Execution, ExecutionNode, ReplanningEvent, Request, Strategy, Telemetry
 
 
-def _filtered(db, date_from: datetime | None, date_to: datetime | None, strategy_type: str | None, model: str | None, status: str | None) -> list[Execution]:
-    q = select(Execution).join(Strategy, Execution.strategy_id == Strategy.id).order_by(Execution.id)
+def _filtered(
+    db,
+    user_id: int,
+    date_from: datetime | None,
+    date_to: datetime | None,
+    strategy_type: str | None,
+    model: str | None,
+    status: str | None,
+) -> list[Execution]:
+    q = (
+        select(Execution)
+        .join(Request, Execution.request_id == Request.id)
+        .join(Strategy, Execution.strategy_id == Strategy.id)
+        .where(Request.user_id == user_id)
+        .order_by(Execution.id)
+    )
     if date_from:
         q = q.where(Execution.created_at >= date_from)
     if date_to:
@@ -26,8 +40,8 @@ def _filtered(db, date_from: datetime | None, date_to: datetime | None, strategy
     return rows
 
 
-def overview(db, **f) -> dict:
-    exs = _filtered(db, **f)
+def overview(db, user_id: int, **f) -> dict:
+    exs = _filtered(db, user_id=user_id, **f)
     ids = [e.id for e in exs]
     tel = db.scalars(select(Telemetry).where(Telemetry.execution_id.in_(ids))).all() if ids else []
     reps = db.scalars(select(ReplanningEvent).where(ReplanningEvent.execution_id.in_(ids)).order_by(ReplanningEvent.id.desc())).all() if ids else []
@@ -64,8 +78,8 @@ def overview(db, **f) -> dict:
     }
 
 
-def telemetry_series(db, **f) -> list[dict]:
-    exs = _filtered(db, **f)
+def telemetry_series(db, user_id: int, **f) -> list[dict]:
+    exs = _filtered(db, user_id=user_id, **f)
     out = []
     for e in exs:
         tel = db.scalars(select(Telemetry).where(Telemetry.execution_id == e.id)).all()
@@ -77,8 +91,8 @@ def telemetry_series(db, **f) -> list[dict]:
     return out
 
 
-def model_stats(db, **f) -> list[dict]:
-    ids = [e.id for e in _filtered(db, **f)]
+def model_stats(db, user_id: int, **f) -> list[dict]:
+    ids = [e.id for e in _filtered(db, user_id=user_id, **f)]
     tel = db.scalars(select(Telemetry).where(Telemetry.execution_id.in_(ids))).all() if ids else []
     agg: dict[str, dict] = {}
     for t in tel:
@@ -92,8 +106,8 @@ def model_stats(db, **f) -> list[dict]:
     return sorted(agg.values(), key=lambda a: -a["calls"])
 
 
-def strategy_stats(db, **f) -> dict:
-    exs = _filtered(db, **f)
+def strategy_stats(db, user_id: int, **f) -> dict:
+    exs = _filtered(db, user_id=user_id, **f)
     agg: dict[str, dict] = {}
     for e in exs:
         a = agg.setdefault(e.strategy.strategy_type, {"strategy_type": e.strategy.strategy_type, "runs": 0, "completed": 0, "total_ms": 0.0, "replans": 0})

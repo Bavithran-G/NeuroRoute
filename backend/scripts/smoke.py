@@ -28,6 +28,9 @@ def wait(c, eid, timeout=60):
 
 
 with TestClient(app) as c:
+    auth_res = c.post("/api/auth/register", json={"name": "Smoke Tester", "email": "smoke@neuroroute.local", "password": "smokepassword"})
+    if auth_res.status_code == 201:
+        c.headers.update({"Authorization": f"Bearer {auth_res.json()['token']}"})
     r = c.post("/api/requests", data={"request_text": DEMO, "sample": "synthetic_raga_paper.pdf", "preferences": json.dumps({"quality": "balanced"})}).json()
     u = c.post(f"/api/requests/{r['id']}/understand").json()["interpretation"]
     print("category:", u["task_category"], "aspects:", u["aspects"], "complexity:", u["complexity"])

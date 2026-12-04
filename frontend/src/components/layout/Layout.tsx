@@ -95,12 +95,19 @@ function SidebarBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate
           <div className={`flex items-center gap-2 rounded-lg border border-ink-600/70 bg-ink-850 px-2.5 py-2 ${collapsed ? "justify-center px-0" : "justify-between"}`}>
             {!collapsed && (
               <div className="min-w-0">
-                <div className="truncate text-[12px] font-medium text-lav-50">{user.name}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[12px] font-medium text-lav-50">{user.name}</span>
+                  {user.is_demo && (
+                    <span className="rounded border border-warn/40 bg-warn/10 px-1 py-0 text-[9.5px] font-semibold uppercase tracking-wider text-warn">
+                      DEMO
+                    </span>
+                  )}
+                </div>
                 <div className="truncate text-[10.5px] text-mute-dim">{user.email}</div>
               </div>
             )}
             <button
-              onClick={signOut}
+              onClick={() => void signOut()}
               title="Sign out"
               aria-label="Sign out"
               className="rounded-md p-1.5 text-mute-dim hover:text-lav-50 hover:bg-ink-750 shrink-0"

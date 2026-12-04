@@ -24,7 +24,6 @@ async def lifespan(app: FastAPI):
     from app.services.orchestration.engine import mark_interrupted
 
     with session_scope() as db:
-        workflow.default_user(db)
         workflow.sync_registry(db)
     n = mark_interrupted()
     if n:

@@ -122,6 +122,7 @@ describe("Landing & Auth Gate", () => {
 
   it("shows the landing page first and enters the platform after sign up", async () => {
     mockFetch({
+      "/api/auth/register": { user: { id: 1, name: "Ada Lovelace", email: "ada@neuroroute.ai", is_demo: false }, token: "tok-1" },
       "/api/providers/health": { mode: "deterministic-demo", providers: {} },
       "/api/analytics/overview": { total_executions: 0, successful_executions: 0, completed_with_warnings: 0, failed_executions: 0, cancelled_executions: 0, success_rate: 0, avg_execution_ms: 0, total_tokens_processed: 0, avg_tokens_per_execution: 0, llm_tokens_provider_reported: 0, actual_cost_usd: 0, estimated_cost_usd: 0, replanning_events: 0, executions_with_replanning: 0, recent_replans: [], strategy_distribution: {}, status_distribution: {}, model_usage: {} },
       "/api/requests": [],

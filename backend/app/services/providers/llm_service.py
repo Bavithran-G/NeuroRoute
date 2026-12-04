@@ -25,6 +25,26 @@ def complete(comp: Component, system: str, prompt: str, max_tokens: int = 1500, 
     return fn(comp.model_name, system, prompt, max_tokens=max_tokens, timeout=timeout)
 
 
+def complete_with_fallback(
+    preferred: Component,
+    system: str,
+    prompt: str,
+    privacy: str = "standard",
+    max_tokens: int = 1500,
+    timeout: float = 60,
+) -> LLMResult:
+    """Try `preferred` first, then fall back to other usable LLMs on rate-limit/provider error."""
+    candidates = [preferred] + [c for c in usable_llms(privacy) if c.id != preferred.id]
+    last_err: Exception | None = None
+    for comp in candidates:
+        try:
+            return complete(comp, system, prompt, max_tokens=max_tokens, timeout=timeout)
+        except ProviderError as e:
+            last_err = e
+            continue
+    raise last_err or ProviderError("No LLM provider succeeded")
+
+
 def structured_call(comp: Component, system: str, prompt: str, schema: type[T], attempts: int = 2, timeout: float = 60) -> tuple[T, list[LLMResult]]:
     """Request JSON and validate it against `schema`. Never trusts unvalidated model JSON."""
     results: list[LLMResult] = []

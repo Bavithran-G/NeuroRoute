@@ -1,9 +1,9 @@
 import { create } from "zustand";
+import { api } from "../services/api";
 
 export interface Toast { id: number; kind: "success" | "error" | "info"; text: string }
 export interface DefaultPrefs { quality: string; privacy: string; output_format: string }
-export interface AuthUser { name: string; email: string }
-interface StoredAccount extends AuthUser { password: string }
+export interface AuthUser { id?: number; name: string; email: string; is_demo?: boolean }
 
 const read = <T,>(k: string, d: T): T => {
   try {
@@ -15,7 +15,8 @@ const read = <T,>(k: string, d: T): T => {
 };
 const write = (k: string, v: unknown) => {
   try {
-    localStorage.setItem(k, JSON.stringify(v));
+    if (v === null || v === undefined) localStorage.removeItem(k);
+    else localStorage.setItem(k, JSON.stringify(v));
   } catch {
     /* storage unavailable: keep in memory only */
   }
@@ -29,6 +30,7 @@ interface UIState {
   lastExecutionId: number | null;
   defaults: DefaultPrefs;
   user: AuthUser | null;
+  authChecked: boolean;
   toggleCollapsed: () => void;
   setMobileOpen: (v: boolean) => void;
   toast: (kind: Toast["kind"], text: string) => void;
@@ -36,10 +38,12 @@ interface UIState {
   setLastRequest: (id: number) => void;
   setLastExecution: (id: number) => void;
   setDefaults: (d: DefaultPrefs) => void;
-  signIn: (email: string, password: string) => { ok: boolean; error?: string };
-  signUp: (name: string, email: string, password: string) => { ok: boolean; error?: string };
-  enterDemo: () => void;
-  signOut: () => void;
+  signIn: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signUp: (name: string, email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  enterDemo: () => Promise<{ ok: boolean; error?: string }>;
+  signOut: () => Promise<void>;
+  hydrateSession: () => Promise<void>;
+  clearSession: () => void;
 }
 
 let nextId = 1;
@@ -52,6 +56,7 @@ export const useUI = create<UIState>((set, get) => ({
   lastExecutionId: read<number | null>("nr.lastExecution", null),
   defaults: read<DefaultPrefs>("nr.defaults", { quality: "balanced", privacy: "standard", output_format: "markdown" }),
   user: read<AuthUser | null>("nr.user", null),
+  authChecked: false,
   toggleCollapsed: () => {
     const v = !get().collapsed;
     write("nr.collapsed", v);
@@ -76,46 +81,80 @@ export const useUI = create<UIState>((set, get) => ({
     write("nr.defaults", d);
     set({ defaults: d });
   },
-  signIn: (email, password) => {
+  signIn: async (email, password) => {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes("@")) return { ok: false, error: "Enter a valid email address." };
-    if (password.length < 4) return { ok: false, error: "Password must be at least 4 characters." };
-    const accounts = read<StoredAccount[]>("nr.accounts", []);
-    const match = accounts.find((a) => a.email === cleanEmail);
-    if (match && match.password !== password) {
-      return { ok: false, error: "Incorrect password for this account." };
+    if (!password) return { ok: false, error: "Enter your password." };
+    try {
+      const res = await api.auth.login(cleanEmail, password);
+      write("nr.user", res.user);
+      write("nr.token", res.token);
+      write("nr.lastRequest", null);
+      write("nr.lastExecution", null);
+      set({ user: res.user, lastRequestId: null, lastExecutionId: null, authChecked: true });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Sign in failed." };
     }
-    const user: AuthUser = match
-      ? { name: match.name, email: match.email }
-      : { name: cleanEmail.split("@")[0], email: cleanEmail };
-    write("nr.user", user);
-    set({ user });
-    return { ok: true };
   },
-  signUp: (name, email, password) => {
+  signUp: async (name, email, password) => {
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
-    if (cleanName.length < 2) return { ok: false, error: "Enter your full name." };
+    if (cleanName.length < 2) return { ok: false, error: "Name must be at least 2 characters." };
     if (!cleanEmail || !cleanEmail.includes("@")) return { ok: false, error: "Enter a valid email address." };
-    if (password.length < 4) return { ok: false, error: "Password must be at least 4 characters." };
-    const accounts = read<StoredAccount[]>("nr.accounts", []);
-    if (accounts.some((a) => a.email === cleanEmail)) {
-      return { ok: false, error: "An account with this email already exists. Please sign in." };
+    if (password.length < 6) return { ok: false, error: "Password must be at least 6 characters." };
+    try {
+      const res = await api.auth.register(cleanName, cleanEmail, password);
+      write("nr.user", res.user);
+      write("nr.token", res.token);
+      write("nr.lastRequest", null);
+      write("nr.lastExecution", null);
+      set({ user: res.user, lastRequestId: null, lastExecutionId: null, authChecked: true });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Registration failed." };
     }
-    const next = [...accounts, { name: cleanName, email: cleanEmail, password }];
-    write("nr.accounts", next);
-    const user: AuthUser = { name: cleanName, email: cleanEmail };
-    write("nr.user", user);
-    set({ user });
-    return { ok: true };
   },
-  enterDemo: () => {
-    const user: AuthUser = { name: "Local Researcher", email: "demo@neuroroute.local" };
-    write("nr.user", user);
-    set({ user });
+  enterDemo: async () => {
+    try {
+      const res = await api.auth.demo();
+      write("nr.user", res.user);
+      write("nr.token", res.token);
+      write("nr.lastRequest", null);
+      write("nr.lastExecution", null);
+      set({ user: res.user, lastRequestId: null, lastExecutionId: null, authChecked: true });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Could not start demo session." };
+    }
   },
-  signOut: () => {
+  signOut: async () => {
+    try {
+      await api.auth.logout();
+    } catch {
+      /* ignore network errors on logout */
+    }
+    get().clearSession();
+  },
+  hydrateSession: async () => {
+    if (!get().user && !read<string | null>("nr.token", null)) {
+      set({ authChecked: true });
+      return;
+    }
+    try {
+      const res = await api.auth.me();
+      write("nr.user", res.user);
+      set({ user: res.user, authChecked: true });
+    } catch {
+      get().clearSession();
+      set({ authChecked: true });
+    }
+  },
+  clearSession: () => {
     write("nr.user", null);
-    set({ user: null });
+    write("nr.token", null);
+    write("nr.lastRequest", null);
+    write("nr.lastExecution", null);
+    set({ user: null, lastRequestId: null, lastExecutionId: null });
   },
 }));

@@ -18,20 +18,49 @@ export default function Registry() {
   const caps = useAsync(() => api.capabilities(), []);
   const [tab, setTab] = useState<"components" | "capabilities">("components");
   const [kind, setKind] = useState("");
+  const [testing, setTesting] = useState<string | null>(null);
   const rows = useMemo(() => (providers.data ?? []).filter((p) => !kind || p.model_type === kind), [providers.data, kind]);
   if (health.loading && !health.data) return <SkeletonPage />;
   if (health.error) return <ErrorBox error={health.error} onRetry={() => health.reload()} />;
   const h = health.data!;
+
+  const testProv = async (prov: string) => {
+    setTesting(prov);
+    try {
+      await api.testProvider(prov);
+      health.reload();
+      providers.reload();
+      caps.reload();
+    } finally {
+      setTesting(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <PageHeader title="Model & Capability Registry" subtitle="Only components that passed an availability check (or have configured credentials) are offered to the strategy generator."
+      <PageHeader title="Model & Capability Registry" subtitle="Only components that passed a live connection or dependency check are marked available."
         actions={<button className="btn-ghost" onClick={() => { health.reload(); providers.reload(); caps.reload(); }}><RefreshCw size={14} /> Re-check</button>} />
       <div className="grid md:grid-cols-4 gap-3">
         {h.providers.map((p: any) => (
-          <div key={p.provider} className="panel p-3">
-            <div className="flex items-center justify-between"><span className="text-[13.5px] font-medium">{p.provider}</span><Chip className={AVAIL[p.status]}>{p.status.replace("_", " ")}</Chip></div>
-            <div className="text-[12px] text-mute mt-1.5">{p.detail}</div>
-            <div className="text-[11.5px] text-mute-dim mt-1 font-mono">{p.models} component(s)</div>
+          <div key={p.provider} className="panel p-3 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between gap-2"><span className="text-[13.5px] font-medium">{p.provider}</span><Chip className={AVAIL[p.status] || AVAIL.not_configured}>{p.status.replace("_", " ")}</Chip></div>
+              <div className="text-[12px] text-mute mt-1.5">{p.detail}</div>
+            </div>
+            <div className="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-ink-700/70">
+              <div className="text-[11px] text-mute-dim font-mono">
+                {p.models} model(s){p.latency_ms != null ? ` · ${p.latency_ms}ms` : ""}
+              </div>
+              {p.provider !== "neuroroute-local" && p.status !== "not_configured" && (
+                <button
+                  className="text-[11px] text-violet-soft hover:text-lav-50 font-medium disabled:opacity-50"
+                  disabled={testing === p.provider}
+                  onClick={() => void testProv(p.provider)}
+                >
+                  {testing === p.provider ? "Testing…" : "Test"}
+                </button>
+              )}
+            </div>
           </div>
         ))}
       </div>

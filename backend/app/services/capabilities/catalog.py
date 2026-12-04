@@ -37,6 +37,9 @@ class Component:
     requires: list[str] = field(default_factory=list)  # python modules
     availability: str = "unknown"
     availability_detail: str = ""
+    context_limit: int | None = None
+    pricing_tier: str = "local"
+    last_checked_at: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -116,17 +119,72 @@ def _local_components() -> list[Component]:
     ]
 
 
+_CONTEXT_HINTS = {
+    "gemini-2.5-flash": 1_048_576,
+    "gemini-2.0-flash": 1_048_576,
+    "gemini-1.5-flash": 1_048_576,
+    "openai/gpt-oss-120b": 131_072,
+    "openai/gpt-oss-20b": 131_072,
+    "qwen/qwen3.8-27b": 131_072,
+    "@cf/meta/llama-3.1-8b-instruct": 128_000,
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast": 128_000,
+}
+
+_PROVIDER_HEALTH: dict[str, dict] = {}
+
+
 def _llm_components() -> list[Component]:
     comps: list[Component] = []
+    for model in settings.gemini_models if settings.gemini_api_key else []:
+        pin, pout = settings.price_for(model)
+        comps.append(Component(
+            f"gemini/{model}", "gemini", model, "llm", LLM_CAPS, LLM_OPERATORS,
+            f"Google Gemini API model {model}.", privacy="cloud", quality_tier=3,
+            base_ms=900, ms_per_1k_tokens=220, price_in_per_mtok=pin, price_out_per_mtok=pout,
+            context_limit=_CONTEXT_HINTS.get(model), pricing_tier="Free tier (quota-limited)" if pin is None else "Configured",
+        ))
+    for model in settings.groq_models if settings.groq_api_key else []:
+        pin, pout = settings.price_for(model)
+        tier = 3 if "120b" in model or "70b" in model else 2
+        comps.append(Component(
+            f"groq/{model}", "groq", model, "llm", LLM_CAPS, LLM_OPERATORS,
+            f"Groq LPU inference model {model}.", privacy="cloud", quality_tier=tier,
+            base_ms=350, ms_per_1k_tokens=90, price_in_per_mtok=pin, price_out_per_mtok=pout,
+            context_limit=_CONTEXT_HINTS.get(model), pricing_tier="Free developer tier (rate-limited)" if pin is None else "Configured",
+        ))
+    for model in settings.cloudflare_models if (settings.cloudflare_account_id and settings.cloudflare_api_token) else []:
+        pin, pout = settings.price_for(model)
+        tier = 3 if "70b" in model else 2
+        comps.append(Component(
+            f"cloudflare/{model}", "cloudflare", model, "llm", LLM_CAPS, LLM_OPERATORS,
+            f"Cloudflare Workers AI model {model}.", privacy="cloud", quality_tier=tier,
+            base_ms=650, ms_per_1k_tokens=160, price_in_per_mtok=pin, price_out_per_mtok=pout,
+            context_limit=_CONTEXT_HINTS.get(model), pricing_tier="Free tier (daily neuron quota)" if pin is None else "Configured",
+        ))
     for model in settings.anthropic_models if settings.anthropic_api_key else []:
         pin, pout = settings.price_for(model)
         tier = 3 if "opus" in model or "sonnet" in model else 2
-        comps.append(Component(f"anthropic/{model}", "anthropic", model, "llm", LLM_CAPS, LLM_OPERATORS, f"Anthropic Messages API model {model}.", privacy="cloud", quality_tier=tier, base_ms=1500, ms_per_1k_tokens=400, price_in_per_mtok=pin, price_out_per_mtok=pout))
+        comps.append(Component(
+            f"anthropic/{model}", "anthropic", model, "llm", LLM_CAPS, LLM_OPERATORS,
+            f"Anthropic Messages API model {model}.", privacy="cloud", quality_tier=tier,
+            base_ms=1500, ms_per_1k_tokens=400, price_in_per_mtok=pin, price_out_per_mtok=pout,
+            pricing_tier="Configured" if pin is not None else "Paid API (pricing not configured)",
+        ))
     for model in settings.openai_models if settings.openai_api_key else []:
         pin, pout = settings.price_for(model)
-        comps.append(Component(f"openai/{model}", "openai", model, "llm", LLM_CAPS, LLM_OPERATORS, f"OpenAI-compatible chat model {model}.", privacy="cloud", quality_tier=2, base_ms=1500, ms_per_1k_tokens=400, price_in_per_mtok=pin, price_out_per_mtok=pout))
+        comps.append(Component(
+            f"openai/{model}", "openai", model, "llm", LLM_CAPS, LLM_OPERATORS,
+            f"OpenAI-compatible chat model {model}.", privacy="cloud", quality_tier=2,
+            base_ms=1500, ms_per_1k_tokens=400, price_in_per_mtok=pin, price_out_per_mtok=pout,
+            pricing_tier="Configured" if pin is not None else "Paid API (pricing not configured)",
+        ))
     for model in settings.ollama_models if settings.ollama_host else []:
-        comps.append(Component(f"ollama/{model}", "ollama", model, "llm", LLM_CAPS, LLM_OPERATORS, f"Local Ollama model {model}.", privacy="local", quality_tier=2, base_ms=3000, ms_per_1k_tokens=900, price_in_per_mtok=0.0, price_out_per_mtok=0.0))
+        comps.append(Component(
+            f"ollama/{model}", "ollama", model, "llm", LLM_CAPS, LLM_OPERATORS,
+            f"Local Ollama model {model}.", privacy="local", quality_tier=2,
+            base_ms=3000, ms_per_1k_tokens=900, price_in_per_mtok=0.0, price_out_per_mtok=0.0,
+            pricing_tier="Local ($0)",
+        ))
     return comps
 
 
@@ -142,36 +200,77 @@ def _check_local(comp: Component) -> Component:
     return comp
 
 
+def run_provider_check(provider: str) -> dict:
+    from app.services.providers.llm_adapters import test_provider_connection
+
+    res = test_provider_connection(provider)
+    _PROVIDER_HEALTH[provider] = res
+    _CACHE.pop("all", None)
+    return res
+
+
 def discover_components(check_network: bool = False) -> list[Component]:
-    from app.services.providers.llm_adapters import ollama_reachable
+    from app.services.providers.llm_adapters import test_provider_connection
 
     comps = [_check_local(c) for c in _local_components()]
-    for c in _llm_components():
-        if c.provider == "ollama":
-            if check_network:
-                ok, detail = ollama_reachable()
-                c.availability, c.availability_detail = ("available" if ok else "unavailable"), detail
-            else:
-                c.availability, c.availability_detail = "configured", "host configured; reachability not yet checked"
+    llm_comps = _llm_components()
+    seen_providers = {c.provider for c in llm_comps}
+    if check_network:
+        for prov in seen_providers:
+            _PROVIDER_HEALTH[prov] = test_provider_connection(prov)
+
+    for c in llm_comps:
+        cached = _PROVIDER_HEALTH.get(c.provider)
+        if cached:
+            c.availability = cached["status"]
+            c.availability_detail = cached["detail"]
+            c.last_checked_at = cached.get("checked_at")
         else:
             c.availability = "configured"
-            c.availability_detail = "API key present; not health-checked (a check would spend tokens). Errors fall back to local components."
+            c.availability_detail = "API key/host configured; run connection test to verify live reachability."
         comps.append(c)
     return comps
 
 
 def provider_status() -> list[dict]:
     """Per-provider integration status, including providers that are not configured."""
-    rows = [{"provider": LOCAL, "status": "available", "detail": "Built-in deterministic components (always on).", "models": len(_local_components())}]
-    rows.append({"provider": "anthropic", "status": "configured" if settings.anthropic_api_key else "not_configured",
-                 "detail": "Set NEURO_ANTHROPIC_API_KEY to enable." if not settings.anthropic_api_key else f"models: {', '.join(settings.anthropic_models)}",
-                 "models": len(settings.anthropic_models) if settings.anthropic_api_key else 0})
-    rows.append({"provider": "openai", "status": "configured" if settings.openai_api_key and settings.openai_models else "not_configured",
-                 "detail": "Set NEURO_OPENAI_API_KEY and NEURO_OPENAI_MODELS to enable." if not (settings.openai_api_key and settings.openai_models) else f"models: {', '.join(settings.openai_models)}",
-                 "models": len(settings.openai_models) if settings.openai_api_key else 0})
-    rows.append({"provider": "ollama", "status": "configured" if settings.ollama_host and settings.ollama_models else "not_configured",
-                 "detail": "Set NEURO_OLLAMA_HOST and NEURO_OLLAMA_MODELS to enable." if not (settings.ollama_host and settings.ollama_models) else f"host {settings.ollama_host}",
-                 "models": len(settings.ollama_models) if settings.ollama_host else 0})
+    rows = [{
+        "provider": LOCAL,
+        "status": "available",
+        "detail": "Built-in deterministic components (always on).",
+        "models": len(_local_components()),
+        "last_checked_at": None,
+        "latency_ms": None,
+        "pricing_tier": "Local ($0)",
+    }]
+    specs = [
+        ("gemini", bool(settings.gemini_api_key and settings.gemini_models), settings.gemini_models, "NEURO_GEMINI_API_KEY", "Free tier (quota-limited)"),
+        ("groq", bool(settings.groq_api_key and settings.groq_models), settings.groq_models, "NEURO_GROQ_API_KEY", "Free developer tier"),
+        ("cloudflare", bool(settings.cloudflare_account_id and settings.cloudflare_api_token and settings.cloudflare_models), settings.cloudflare_models, "NEURO_CLOUDFLARE_ACCOUNT_ID and NEURO_CLOUDFLARE_API_TOKEN", "Free tier (daily neuron quota)"),
+        ("anthropic", bool(settings.anthropic_api_key and settings.anthropic_models), settings.anthropic_models, "NEURO_ANTHROPIC_API_KEY", "Paid API"),
+        ("openai", bool(settings.openai_api_key and settings.openai_models), settings.openai_models, "NEURO_OPENAI_API_KEY", "Paid / custom API"),
+        ("ollama", bool(settings.ollama_host and settings.ollama_models), settings.ollama_models, "NEURO_OLLAMA_HOST", "Local ($0)"),
+    ]
+    for prov, enabled, models, env_hint, tier in specs:
+        cached = _PROVIDER_HEALTH.get(prov)
+        if not enabled:
+            status = "not_configured"
+            detail = f"Set {env_hint} to enable."
+        elif cached:
+            status = cached["status"]
+            detail = cached["detail"]
+        else:
+            status = "configured"
+            detail = f"Configured ({', '.join(models[:3])}); not yet tested."
+        rows.append({
+            "provider": prov,
+            "status": status,
+            "detail": detail,
+            "models": len(models) if enabled else 0,
+            "last_checked_at": cached.get("checked_at") if cached else None,
+            "latency_ms": cached.get("latency_ms") if cached else None,
+            "pricing_tier": tier,
+        })
     return rows
 
 

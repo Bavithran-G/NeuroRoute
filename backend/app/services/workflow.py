@@ -30,8 +30,16 @@ def sync_registry(db: Session) -> None:
         row = existing.get(c.id) or ModelProvider(component_id=c.id)
         row.provider_name, row.model_name, row.model_type = c.provider, c.model_name, c.model_type
         row.availability, row.availability_detail = c.availability, c.availability_detail
+        row.context_limit = c.context_limit
+        if c.last_checked_at:
+            from datetime import datetime
+            try:
+                row.last_checked_at = datetime.fromisoformat(c.last_checked_at.replace("Z", ""))
+            except ValueError:
+                pass
         row.pricing_metadata = {"input_per_mtok_usd": c.price_in_per_mtok, "output_per_mtok_usd": c.price_out_per_mtok,
-                                "basis": "local compute" if c.model_type == "deterministic" else ("configured" if c.price_in_per_mtok is not None else "not configured")}
+                                "pricing_tier": c.pricing_tier,
+                                "basis": "local compute" if c.model_type == "deterministic" else ("configured" if c.price_in_per_mtok is not None else c.pricing_tier)}
         row.capability_metadata = {"capabilities": c.capabilities, "operators": c.operators, "privacy": c.privacy, "quality_tier": c.quality_tier,
                                    "latency_default": {"base_ms": c.base_ms, "ms_per_1k_tokens": c.ms_per_1k_tokens}, "description": c.description}
         db.add(row)
@@ -96,7 +104,7 @@ def spec_from_db(s: Strategy) -> StrategySpec:
 def generate_strategies(db: Session, req: Request) -> tuple[list[Strategy], list[str], str]:
     interp = TaskInterpretation.model_validate(req.structured_interpretation)
     specs, notes = strategy_generator.generate(interp)
-    calib = strategy_comparator.calibration_from_history(db)
+    calib = strategy_comparator.calibration_from_history(db, user_id=req.user_id)
     batch = (db.scalar(select(func.max(Strategy.generation_batch)).where(Strategy.request_id == req.id)) or 0) + 1
     rows, metrics = [], {}
     for spec in specs:

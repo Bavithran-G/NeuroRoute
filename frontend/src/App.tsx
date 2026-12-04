@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import Layout from "./components/layout/Layout";
 import { Toasts } from "./components/shared/ui";
@@ -53,6 +54,16 @@ export function AppRoutes() {
 }
 
 export default function App() {
+  const hydrateSession = useUI((s) => s.hydrateSession);
+  const clearSession = useUI((s) => s.clearSession);
+
+  useEffect(() => {
+    void hydrateSession();
+    const onUnauth = () => clearSession();
+    window.addEventListener("nr:unauthorized", onUnauth);
+    return () => window.removeEventListener("nr:unauthorized", onUnauth);
+  }, [hydrateSession, clearSession]);
+
   return (
     <BrowserRouter>
       <AppRoutes />

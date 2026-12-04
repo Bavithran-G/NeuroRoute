@@ -12,180 +12,237 @@ export default function Landing() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   function switchMode(next: AuthMode) {
     setMode(next);
     setError(null);
   }
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    const res = mode === "signin" ? signIn(email, password) : signUp(name, email, password);
-    if (!res.ok) {
-      setError(res.error ?? "Authentication failed.");
-      return;
+    setBusy(true);
+    try {
+      const res = mode === "signin" ? await signIn(email, password) : await signUp(name, email, password);
+      if (!res.ok) {
+        setError(res.error ?? "Authentication failed.");
+        return;
+      }
+      toast("success", mode === "signin" ? "Welcome back to NeuroRoute." : "Account created. Welcome to NeuroRoute.");
+    } finally {
+      setBusy(false);
     }
-    toast("success", mode === "signin" ? "Welcome back to NeuroRoute." : "Account created. Welcome to NeuroRoute.");
   }
 
   return (
     <div
-      style={{ fontFamily: "'Plus Jakarta Sans', 'Inter', system-ui, sans-serif" }}
-      className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-2 relative overflow-hidden bg-ink-950"
+      style={{ fontFamily: "'Inter', system-ui, sans-serif" }}
+      className="min-h-screen w-full relative overflow-hidden bg-ink-950 flex items-center justify-center px-6 py-12 sm:px-10 lg:px-14"
     >
-      {/* Subtle ambient glow */}
+      {/* Subtle architectural dot grid for depth */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-48 -left-24 h-[520px] w-[520px] rounded-full bg-violet/12 blur-[140px]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-48 right-0 h-[480px] w-[480px] rounded-full bg-violet-deep/15 blur-[140px]"
+        className="pointer-events-none absolute inset-0 opacity-[0.035]"
+        style={{
+          backgroundImage: "radial-gradient(#C4B5FD 1px, transparent 1px)",
+          backgroundSize: "28px 28px",
+        }}
       />
 
-      {/* Left Column: Logo, Product Name & Catchy Tagline */}
-      <section className="relative z-10 flex flex-col justify-center px-10 py-16 sm:px-16 lg:px-20 xl:px-28 lg:border-r lg:border-ink-700/60">
-        <div className="max-w-lg space-y-10 animate-fadeUp">
-          <div className="flex items-center gap-5">
-            <div className="rounded-2xl p-1.5 bg-gradient-to-br from-violet/45 to-ink-700 shadow-glow">
-              <Logo size={64} animated />
+      {/* Lightweight ambient violet orbs */}
+      <div
+        aria-hidden="true"
+        className="animate-nr-orb-1 pointer-events-none absolute -top-44 -left-24 h-[520px] w-[520px] rounded-full bg-violet/[0.11] blur-[140px]"
+      />
+      <div
+        aria-hidden="true"
+        className="animate-nr-orb-2 pointer-events-none absolute -bottom-44 -right-16 h-[480px] w-[480px] rounded-full bg-violet-deep/[0.14] blur-[140px]"
+      />
+
+      {/* Seamless split-screen container */}
+      <div className="relative z-10 w-full max-w-[1180px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
+        {/* Left Column: Logo, Product Name & Headline */}
+        <section className="lg:col-span-7 flex flex-col justify-center">
+          <div className="max-w-xl space-y-9">
+            <div className="animate-nr-logo flex items-center gap-4">
+              <div className="relative rounded-2xl p-[1px] bg-gradient-to-br from-violet-soft/40 via-white/10 to-transparent shadow-[0_8px_32px_-8px_rgba(139,92,246,0.35)]">
+                <div className="rounded-[15px] bg-ink-900/90 p-1">
+                  <Logo size={56} animated />
+                </div>
+              </div>
+              <h1
+                style={{ fontFamily: "'Manrope', 'Inter', system-ui, sans-serif" }}
+                className="text-3xl sm:text-4xl font-extrabold tracking-[-0.03em] text-lav-50"
+              >
+                Neuro
+                <span className="bg-gradient-to-r from-lav-200 to-violet-soft bg-clip-text text-transparent">
+                  Route
+                </span>
+              </h1>
             </div>
-            <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-lav-50">
-              Neuro<span className="text-violet-soft">Route</span>
-            </h1>
-          </div>
 
-          <h2 className="text-3xl sm:text-4xl xl:text-[44px] font-semibold tracking-[-0.02em] leading-[1.2] text-lav-50">
-            Don&apos;t just route intelligence.{" "}
-            <span className="bg-gradient-to-r from-lav-200 via-violet-soft to-violet bg-clip-text text-transparent">
-              Design, execute &amp; optimise
-            </span>{" "}
-            how intelligence works.
-          </h2>
-        </div>
-      </section>
-
-      {/* Right Column: Login & Sign Up */}
-      <section className="relative z-10 flex items-center justify-center px-8 py-16 sm:px-14 lg:px-16">
-        <div className="w-full max-w-md panel p-8 sm:p-10 border-ink-600/80 shadow-card animate-fadeUp">
-          {/* Mode Switcher */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-ink-900/90 p-1.5 border border-ink-600/70 mb-8" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "signin"}
-              onClick={() => switchMode("signin")}
-              className={`rounded-lg py-2.5 text-sm font-semibold tracking-wide transition-all ${
-                mode === "signin"
-                  ? "bg-violet/20 text-lav-50 shadow-[inset_0_0_0_1px_rgba(139,92,246,.5)]"
-                  : "text-mute hover:text-lav-200"
-              }`}
+            <h2
+              style={{ fontFamily: "'Manrope', 'Inter', system-ui, sans-serif" }}
+              className="animate-nr-headline text-3xl sm:text-[42px] xl:text-[48px] font-bold tracking-[-0.03em] leading-[1.14] text-lav-50"
             >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "signup"}
-              onClick={() => switchMode("signup")}
-              className={`rounded-lg py-2.5 text-sm font-semibold tracking-wide transition-all ${
-                mode === "signup"
-                  ? "bg-violet/20 text-lav-50 shadow-[inset_0_0_0_1px_rgba(139,92,246,.5)]"
-                  : "text-mute hover:text-lav-200"
-              }`}
-            >
-              Sign Up
-            </button>
+              Don&apos;t just route intelligence.{" "}
+              <span className="bg-gradient-to-r from-lav-200 via-violet-soft to-violet bg-clip-text text-transparent">
+                Design, execute &amp; optimise
+              </span>{" "}
+              how intelligence works.
+            </h2>
           </div>
+        </section>
 
-          <h3 className="text-xl font-semibold tracking-tight text-lav-50 mb-6">
-            {mode === "signin" ? "Welcome back" : "Create your account"}
-          </h3>
+        {/* Right Column: Refined Auth Card */}
+        <section className="lg:col-span-5 flex items-center justify-center lg:justify-end">
+          <div className="animate-nr-card w-full max-w-[420px] rounded-2xl border border-white/[0.08] bg-ink-900/75 backdrop-blur-xl p-7 sm:p-9 shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset,0_24px_64px_-16px_rgba(0,0,0,0.75)]">
+            {/* Segmented Mode Switcher */}
+            <div
+              className="grid grid-cols-2 gap-1 rounded-xl bg-ink-950/80 p-1 border border-white/[0.06] mb-7"
+              role="tablist"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "signin"}
+                onClick={() => switchMode("signin")}
+                className={`rounded-lg py-2 text-[13.5px] font-semibold tracking-wide transition-all duration-200 ${
+                  mode === "signin"
+                    ? "bg-violet/20 text-lav-50 shadow-[inset_0_0_0_1px_rgba(139,92,246,0.45),0_2px_10px_-2px_rgba(139,92,246,0.3)]"
+                    : "text-mute hover:text-lav-200"
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "signup"}
+                onClick={() => switchMode("signup")}
+                className={`rounded-lg py-2 text-[13.5px] font-semibold tracking-wide transition-all duration-200 ${
+                  mode === "signup"
+                    ? "bg-violet/20 text-lav-50 shadow-[inset_0_0_0_1px_rgba(139,92,246,0.45),0_2px_10px_-2px_rgba(139,92,246,0.3)]"
+                    : "text-mute hover:text-lav-200"
+                }`}
+              >
+                Sign Up
+              </button>
+            </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-            {mode === "signup" && (
-              <div className="space-y-2">
-                <label htmlFor="auth-name" className="block text-xs font-medium tracking-wider uppercase text-lav-200">
-                  Full Name
+            <h3
+              style={{ fontFamily: "'Manrope', 'Inter', system-ui, sans-serif" }}
+              className="text-xl font-bold tracking-[-0.02em] text-lav-50 mb-6"
+            >
+              {mode === "signin" ? "Welcome back" : "Create your account"}
+            </h3>
+
+            <form onSubmit={handleSubmit} className="space-y-4.5 space-y-4" noValidate>
+              {mode === "signup" && (
+                <div className="space-y-1.5">
+                  <label htmlFor="auth-name" className="block text-[11.5px] font-semibold tracking-wider uppercase text-lav-200/90">
+                    Full Name
+                  </label>
+                  <div className="relative group">
+                    <User
+                      size={15}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-mute-dim transition-colors duration-200 group-focus-within:text-violet-soft"
+                    />
+                    <input
+                      id="auth-name"
+                      type="text"
+                      className="w-full rounded-xl border border-white/[0.08] bg-ink-950/75 pl-10 pr-3.5 py-2.5 text-[14.5px] text-lav-50 placeholder:text-mute-faint transition-all duration-200 hover:border-white/[0.15] focus:border-violet/70 focus:bg-ink-950 focus:outline-none focus:ring-2 focus:ring-violet/25"
+                      placeholder="Ada Lovelace"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      autoComplete="name"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label htmlFor="auth-email" className="block text-[11.5px] font-semibold tracking-wider uppercase text-lav-200/90">
+                  Email Address
                 </label>
-                <div className="relative">
-                  <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-lav-300/60" />
+                <div className="relative group">
+                  <Mail
+                    size={15}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-mute-dim transition-colors duration-200 group-focus-within:text-violet-soft"
+                  />
                   <input
-                    id="auth-name"
-                    type="text"
-                    className="input pl-10 py-2.5 text-[15px]"
-                    placeholder="Ada Lovelace"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    autoComplete="name"
+                    id="auth-email"
+                    type="email"
+                    className="w-full rounded-xl border border-white/[0.08] bg-ink-950/75 pl-10 pr-3.5 py-2.5 text-[14.5px] text-lav-50 placeholder:text-mute-faint transition-all duration-200 hover:border-white/[0.15] focus:border-violet/70 focus:bg-ink-950 focus:outline-none focus:ring-2 focus:ring-violet/25"
+                    placeholder="you@domain.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
                   />
                 </div>
               </div>
-            )}
 
-            <div className="space-y-2">
-              <label htmlFor="auth-email" className="block text-xs font-medium tracking-wider uppercase text-lav-200">
-                Email Address
-              </label>
-              <div className="relative">
-                <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-lav-300/60" />
-                <input
-                  id="auth-email"
-                  type="email"
-                  className="input pl-10 py-2.5 text-[15px]"
-                  placeholder="you@domain.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="email"
-                />
+              <div className="space-y-1.5">
+                <label htmlFor="auth-password" className="block text-[11.5px] font-semibold tracking-wider uppercase text-lav-200/90">
+                  Password
+                </label>
+                <div className="relative group">
+                  <Lock
+                    size={15}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-mute-dim transition-colors duration-200 group-focus-within:text-violet-soft"
+                  />
+                  <input
+                    id="auth-password"
+                    type="password"
+                    className="w-full rounded-xl border border-white/[0.08] bg-ink-950/75 pl-10 pr-3.5 py-2.5 text-[14.5px] text-lav-50 placeholder:text-mute-faint transition-all duration-200 hover:border-white/[0.15] focus:border-violet/70 focus:bg-ink-950 focus:outline-none focus:ring-2 focus:ring-violet/25"
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                  />
+                </div>
               </div>
+
+              {error && (
+                <div role="alert" className="rounded-xl border border-bad/40 bg-bad/10 px-3.5 py-2.5 text-[13px] text-bad">
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="group w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-violet to-violet-deep py-3 px-4 text-[14.5px] font-semibold tracking-wide text-white shadow-[0_1px_0_0_rgba(255,255,255,0.2)_inset,0_8px_24px_-8px_rgba(139,92,246,0.75)] transition-all duration-200 hover:brightness-110 hover:-translate-y-[1px] active:translate-y-0 disabled:opacity-50 disabled:pointer-events-none mt-2"
+              >
+                {busy ? "Authenticating…" : mode === "signin" ? "Sign In" : "Create Account"}
+                <ArrowRight size={16} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+              </button>
+            </form>
+
+            <div className="mt-6 pt-5 border-t border-white/[0.07]">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    const res = await enterDemo();
+                    if (!res.ok) setError(res.error ?? "Could not start demo.");
+                    else toast("info", "Entered NeuroRoute in isolated DEMO mode.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="w-full inline-flex items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.02] py-2.5 px-4 text-[13.5px] font-medium text-lav-200 transition-all duration-200 hover:border-violet/45 hover:bg-violet/[0.08] hover:text-lav-50 disabled:opacity-50"
+              >
+                Continue as Demo Researcher
+              </button>
             </div>
-
-            <div className="space-y-2">
-              <label htmlFor="auth-password" className="block text-xs font-medium tracking-wider uppercase text-lav-200">
-                Password
-              </label>
-              <div className="relative">
-                <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-lav-300/60" />
-                <input
-                  id="auth-password"
-                  type="password"
-                  className="input pl-10 py-2.5 text-[15px]"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                />
-              </div>
-            </div>
-
-            {error && (
-              <div role="alert" className="rounded-lg border border-bad/40 bg-bad/10 px-3.5 py-2.5 text-[13px] text-bad">
-                {error}
-              </div>
-            )}
-
-            <button type="submit" className="btn-primary w-full py-3 text-[15px] font-semibold tracking-wide mt-2">
-              {mode === "signin" ? "Sign In" : "Create Account"}
-              <ArrowRight size={16} />
-            </button>
-          </form>
-
-          <div className="mt-6 pt-6 border-t border-ink-600/60">
-            <button
-              type="button"
-              onClick={() => {
-                enterDemo();
-                toast("info", "Entered NeuroRoute in local demo mode.");
-              }}
-              className="btn-ghost w-full py-2.5 text-[13.5px] font-medium"
-            >
-              Continue as Demo Researcher
-            </button>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   );
 }

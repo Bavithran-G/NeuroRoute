@@ -9,22 +9,23 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request as FastAPIRequest, Response, UploadFile
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.api import serialize as ser
 from app.core.config import settings
+from app.core.security import client_ip, rate_limiter
 from app.database.session import SessionLocal, get_db
 from app.models.entities import (
     Attachment, Capability, Execution, ExecutionEvent, ExecutionNode, ModelProvider, NodePayload, ReplanningEvent, Request, Strategy, Telemetry,
-    ValidationResult, utcnow,
+    User, ValidationResult, utcnow,
 )
 from app.schemas.core import CompareBody, ExecutionCreate, Preferences, TaskInterpretation
-from app.services import workflow
-from app.services.capabilities.catalog import capability_status, components, discover_components, provider_status
+from app.services import auth, workflow
+from app.services.capabilities.catalog import capability_status, components, discover_components, provider_status, run_provider_check
 from app.services.intelligence import strategy_comparator
 from app.services.intelligence.explainability import explain_execution
 from app.services.orchestration import engine
@@ -40,25 +41,96 @@ def _404(what: str):
     raise HTTPException(status_code=404, detail=f"{what} not found")
 
 
-def _user_request(db: Session, rid: int) -> Request:
+def _user_request(db: Session, user: User, rid: int) -> Request:
     r = db.get(Request, rid)
-    if not r or r.user_id != workflow.default_user(db).id:
+    if not r or r.user_id != user.id:
         _404("request")
     return r
 
 
-def _strategy(db: Session, sid: int) -> Strategy:
+def _strategy(db: Session, user: User, sid: int) -> Strategy:
     s = db.get(Strategy, sid)
-    if not s or s.request.user_id != workflow.default_user(db).id:
+    if not s or s.request.user_id != user.id:
         _404("strategy")
     return s
 
 
-def _execution(db: Session, eid: int) -> Execution:
+def _execution(db: Session, user: User, eid: int) -> Execution:
     e = db.get(Execution, eid)
-    if not e or e.request.user_id != workflow.default_user(db).id:
+    if not e or e.request.user_id != user.id:
         _404("execution")
     return e
+
+
+def _user_dto(u: User) -> dict:
+    return {"id": u.id, "name": u.name, "email": u.email, "is_demo": bool(u.is_demo)}
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=auth.SESSION_COOKIE,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=auth.SESSION_TTL_DAYS * 86400,
+        path="/",
+    )
+
+
+class RegisterBody(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class LoginBody(BaseModel):
+    email: str
+    password: str
+
+
+# ------------------------------------------------------------------ auth
+@router.post("/auth/register", status_code=201)
+def register(body: RegisterBody, request: FastAPIRequest, response: Response, db: Session = Depends(get_db)):
+    rate_limiter.check(f"reg:{client_ip(request)}", max_requests=10, window_seconds=60)
+    user = auth.register_user(db, body.name, body.email, body.password)
+    tok = auth.create_session(db, user.id)
+    db.commit()
+    _set_session_cookie(response, tok)
+    return {"user": _user_dto(user), "token": tok}
+
+
+@router.post("/auth/login")
+def login(body: LoginBody, request: FastAPIRequest, response: Response, db: Session = Depends(get_db)):
+    rate_limiter.check(f"login:{client_ip(request)}", max_requests=15, window_seconds=60)
+    user = auth.authenticate_user(db, body.email, body.password)
+    tok = auth.create_session(db, user.id)
+    db.commit()
+    _set_session_cookie(response, tok)
+    return {"user": _user_dto(user), "token": tok}
+
+
+@router.post("/auth/demo", status_code=201)
+def demo_login(request: FastAPIRequest, response: Response, db: Session = Depends(get_db)):
+    rate_limiter.check(f"demo:{client_ip(request)}", max_requests=10, window_seconds=60)
+    user = auth.create_demo_user(db)
+    tok = auth.create_session(db, user.id)
+    db.commit()
+    _set_session_cookie(response, tok)
+    return {"user": _user_dto(user), "token": tok}
+
+
+@router.post("/auth/logout")
+def logout(request: FastAPIRequest, response: Response, db: Session = Depends(get_db)):
+    tok = auth.extract_token(request)
+    auth.revoke_session(db, tok)
+    db.commit()
+    response.delete_cookie(key=auth.SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+@router.get("/auth/me")
+def me(user: User = Depends(auth.require_user)):
+    return {"user": _user_dto(user)}
 
 
 # ------------------------------------------------------------------ system
@@ -85,19 +157,20 @@ async def create_request(
     preferences: str = Form("{}"),
     sample: str | None = Form(None),
     files: list[UploadFile] = File(default=[]),
+    user: User = Depends(auth.require_user),
     db: Session = Depends(get_db),
 ):
+    rate_limiter.check(f"req:{user.id}", max_requests=30, window_seconds=60)
     try:
         prefs = Preferences.model_validate(json.loads(preferences or "{}"))
     except (json.JSONDecodeError, ValidationError) as e:
         raise HTTPException(422, detail=f"invalid preferences: {e}") from e
     if len(files) > 5:
         raise HTTPException(422, detail="at most 5 files")
-    user = workflow.default_user(db)
     req = Request(user_id=user.id, original_request=request_text.strip(), output_requirements=output_requirements, preferences=prefs.model_dump())
     db.add(req)
     db.flush()
-    dest_dir = settings.upload_dir / f"req_{req.id}"
+    dest_dir = settings.upload_dir / f"user_{user.id}" / f"req_{req.id}"
     dest_dir.mkdir(parents=True, exist_ok=True)
     max_bytes = int(settings.max_upload_mb * 1024 * 1024)
     for f in files:
@@ -131,28 +204,26 @@ async def create_request(
 
 
 @router.get("/requests")
-def list_requests(db: Session = Depends(get_db), limit: int = Query(50, le=200)):
-    user = workflow.default_user(db)
+def list_requests(user: User = Depends(auth.require_user), db: Session = Depends(get_db), limit: int = Query(50, le=200)):
     rows = db.scalars(select(Request).where(Request.user_id == user.id).order_by(Request.id.desc()).limit(limit)).all()
     return [ser.request(r, brief=True) | {"strategy_count": len(r.strategies), "execution_count": len(r.executions)} for r in rows]
 
 
 @router.get("/requests/{rid}")
-def get_request(rid: int, db: Session = Depends(get_db)):
-    return ser.request(_user_request(db, rid))
+def get_request(rid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return ser.request(_user_request(db, user, rid))
 
 
 @router.post("/requests/{rid}/understand")
-def understand(rid: int, db: Session = Depends(get_db)):
-    req = _user_request(db, rid)
+def understand(rid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    req = _user_request(db, user, rid)
     interp = workflow.understand(db, req)
     db.commit()
     return {"request_id": req.id, "status": req.status, "interpretation": interp.model_dump()}
 
 
 @router.delete("/requests")
-def clear_history(db: Session = Depends(get_db)):
-    user = workflow.default_user(db)
+def clear_history(user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
     reqs = db.scalars(select(Request).where(Request.user_id == user.id)).all()
     if any(e.status in ("running", "paused") for r in reqs for e in r.executions):
         raise HTTPException(409, detail="cannot clear history while an execution is running")
@@ -160,6 +231,7 @@ def clear_history(db: Session = Depends(get_db)):
     if ex_ids:
         db.execute(delete(NodePayload).where(NodePayload.execution_id.in_(ex_ids)))
     for r in reqs:
+        shutil.rmtree(settings.upload_dir / f"user_{user.id}" / f"req_{r.id}", ignore_errors=True)
         shutil.rmtree(settings.upload_dir / f"req_{r.id}", ignore_errors=True)
         db.delete(r)
     db.commit()
@@ -168,7 +240,7 @@ def clear_history(db: Session = Depends(get_db)):
 
 # ------------------------------------------------------------------ capabilities / providers
 @router.get("/capabilities")
-def capabilities(db: Session = Depends(get_db)):
+def capabilities(_: User = Depends(auth.require_user), db: Session = Depends(get_db)):
     workflow.sync_registry(db)
     db.commit()
     rows = db.scalars(select(Capability).order_by(Capability.category, Capability.name)).all()
@@ -177,27 +249,37 @@ def capabilities(db: Session = Depends(get_db)):
 
 
 @router.get("/providers")
-def providers(db: Session = Depends(get_db)):
+def providers(_: User = Depends(auth.require_user), db: Session = Depends(get_db)):
     workflow.sync_registry(db)
     db.commit()
     rows = db.scalars(select(ModelProvider).order_by(ModelProvider.model_type.desc(), ModelProvider.component_id)).all()
     return [{"component_id": p.component_id, "provider": p.provider_name, "model": p.model_name, "model_type": p.model_type, "availability": p.availability,
-             "availability_detail": p.availability_detail, "pricing": p.pricing_metadata, **(p.capability_metadata or {})} for p in rows]
+             "availability_detail": p.availability_detail, "pricing": p.pricing_metadata, "context_limit": p.context_limit,
+             "last_checked_at": ser.iso(p.last_checked_at) if p.last_checked_at else None, **(p.capability_metadata or {})} for p in rows]
 
 
 @router.get("/providers/health")
-def providers_health():
+def providers_health(_: User = Depends(auth.require_user)):
     comps = discover_components(check_network=True)
     return {"providers": provider_status(), "components": {"available": sum(c.availability == "available" for c in comps),
             "configured": sum(c.availability == "configured" for c in comps), "unavailable": sum(c.availability == "unavailable" for c in comps)},
             "capabilities": {c["id"]: c["availability"] for c in capability_status(comps)},
-            "mode": "deterministic-demo" if not any(c.model_type == "llm" for c in comps) else "llm-enabled"}
+            "mode": "deterministic-demo" if not any(c.model_type == "llm" and c.availability in ("available", "configured") for c in comps) else "llm-enabled"}
+
+
+@router.post("/providers/{provider}/test")
+def test_provider(provider: str, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    rate_limiter.check(f"prov_test:{user.id}", max_requests=12, window_seconds=60)
+    res = run_provider_check(provider)
+    workflow.sync_registry(db)
+    db.commit()
+    return res
 
 
 # ------------------------------------------------------------------ strategies
 @router.post("/requests/{rid}/strategies/generate", status_code=201)
-def generate(rid: int, db: Session = Depends(get_db)):
-    req = _user_request(db, rid)
+def generate(rid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    req = _user_request(db, user, rid)
     if not req.structured_interpretation:
         workflow.understand(db, req)
     interp = TaskInterpretation.model_validate(req.structured_interpretation)
@@ -214,8 +296,8 @@ def generate(rid: int, db: Session = Depends(get_db)):
 
 
 @router.get("/requests/{rid}/strategies")
-def list_strategies(rid: int, db: Session = Depends(get_db), batch: str = Query("latest")):
-    req = _user_request(db, rid)
+def list_strategies(rid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db), batch: str = Query("latest")):
+    req = _user_request(db, user, rid)
     rows = sorted(req.strategies, key=lambda s: s.id)
     if batch == "latest" and rows:
         last = max(s.generation_batch for s in rows)
@@ -227,19 +309,19 @@ def list_strategies(rid: int, db: Session = Depends(get_db), batch: str = Query(
 
 
 @router.get("/strategies/{sid}")
-def get_strategy(sid: int, db: Session = Depends(get_db)):
-    s = _strategy(db, sid)
+def get_strategy(sid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    s = _strategy(db, user, sid)
     return ser.strategy(s) | {"request": ser.request(s.request, brief=True), "executions": [ser.execution(e, with_graph=False) for e in db.scalars(select(Execution).where(Execution.strategy_id == s.id).order_by(Execution.id.desc()))]}
 
 
 @router.get("/strategies/{sid}/graph")
-def get_graph(sid: int, db: Session = Depends(get_db)):
-    return ser.strategy_graph(_strategy(db, sid))
+def get_graph(sid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return ser.strategy_graph(_strategy(db, user, sid))
 
 
 @router.post("/strategies/compare")
-def compare(body: CompareBody, db: Session = Depends(get_db)):
-    rows = [_strategy(db, i) for i in body.strategy_ids]
+def compare(body: CompareBody, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    rows = [_strategy(db, user, i) for i in body.strategy_ids]
     if len({s.request_id for s in rows}) != 1:
         raise HTTPException(422, detail="strategies must belong to the same request")
     metrics = {s.id: s.comparison_metrics for s in rows}
@@ -265,8 +347,8 @@ def compare(body: CompareBody, db: Session = Depends(get_db)):
 
 
 @router.post("/strategies/{sid}/approve")
-def approve(sid: int, db: Session = Depends(get_db)):
-    s = _strategy(db, sid)
+def approve(sid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    s = _strategy(db, user, sid)
     spec = workflow.spec_from_db(s)
     try:
         warnings = validate_spec(spec)
@@ -281,8 +363,9 @@ def approve(sid: int, db: Session = Depends(get_db)):
 
 # ------------------------------------------------------------------ executions
 @router.post("/executions", status_code=201)
-async def create_execution(body: ExecutionCreate, db: Session = Depends(get_db)):
-    s = _strategy(db, body.strategy_id)
+async def create_execution(body: ExecutionCreate, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    rate_limiter.check(f"exec:{user.id}", max_requests=20, window_seconds=60)
+    s = _strategy(db, user, body.strategy_id)
     if not s.approved_at:
         raise HTTPException(409, detail="strategy must be explicitly approved before execution")
     try:
@@ -299,8 +382,7 @@ async def create_execution(body: ExecutionCreate, db: Session = Depends(get_db))
 
 
 @router.get("/executions")
-def list_executions(db: Session = Depends(get_db), status: str | None = None, limit: int = Query(100, le=500)):
-    user = workflow.default_user(db)
+def list_executions(user: User = Depends(auth.require_user), db: Session = Depends(get_db), status: str | None = None, limit: int = Query(100, le=500)):
     q = select(Execution).join(Request).where(Request.user_id == user.id).order_by(Execution.id.desc()).limit(limit)
     if status:
         q = q.where(Execution.status == status)
@@ -313,8 +395,8 @@ def list_executions(db: Session = Depends(get_db), status: str | None = None, li
 
 
 @router.get("/executions/{eid}")
-def get_execution(eid: int, db: Session = Depends(get_db)):
-    ex = _execution(db, eid)
+def get_execution(eid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    ex = _execution(db, user, eid)
     tel = db.scalars(select(Telemetry).where(Telemetry.execution_id == ex.id)).all()
     d = ser.execution(ex)
     d["telemetry"] = {"tokens_in": sum(t.input_tokens or 0 for t in tel), "tokens_out": sum(t.output_tokens or 0 for t in tel),
@@ -335,16 +417,16 @@ def _event(e: ExecutionEvent) -> dict:
 
 
 @router.get("/executions/{eid}/events")
-def events(eid: int, after: int = 0, db: Session = Depends(get_db)):
-    _execution(db, eid)
+def events(eid: int, after: int = 0, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    _execution(db, user, eid)
     return [_event(e) for e in db.scalars(select(ExecutionEvent).where(ExecutionEvent.execution_id == eid, ExecutionEvent.id > after).order_by(ExecutionEvent.id))]
 
 
 @router.get("/executions/{eid}/stream")
-async def stream(eid: int, after: int = 0):
+async def stream(eid: int, after: int = 0, user: User = Depends(auth.require_user)):
     """Server-Sent Events: replays persisted events, then tails new ones until the execution is terminal."""
     with SessionLocal() as db:
-        _execution(db, eid)
+        _execution(db, user, eid)
 
     async def gen():
         last = after
@@ -367,8 +449,8 @@ async def stream(eid: int, after: int = 0):
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-def _control(db: Session, eid: int, value: str, allowed_from: set[str]) -> dict:
-    ex = _execution(db, eid)
+def _control(db: Session, user: User, eid: int, value: str, allowed_from: set[str]) -> dict:
+    ex = _execution(db, user, eid)
     if ex.status not in allowed_from:
         raise HTTPException(409, detail=f"cannot {value} an execution in status '{ex.status}'")
     ex.control = value
@@ -377,23 +459,23 @@ def _control(db: Session, eid: int, value: str, allowed_from: set[str]) -> dict:
 
 
 @router.post("/executions/{eid}/cancel")
-def cancel(eid: int, db: Session = Depends(get_db)):
-    return _control(db, eid, "cancel", {"running", "paused", "created"})
+def cancel(eid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return _control(db, user, eid, "cancel", {"running", "paused", "created"})
 
 
 @router.post("/executions/{eid}/pause")
-def pause(eid: int, db: Session = Depends(get_db)):
-    return _control(db, eid, "pause", {"running"})
+def pause(eid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return _control(db, user, eid, "pause", {"running"})
 
 
 @router.post("/executions/{eid}/resume")
-def resume(eid: int, db: Session = Depends(get_db)):
-    return _control(db, eid, "run", {"paused", "running"})
+def resume(eid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return _control(db, user, eid, "run", {"paused", "running"})
 
 
 @router.get("/executions/{eid}/result")
-def result(eid: int, db: Session = Depends(get_db)):
-    ex = _execution(db, eid)
+def result(eid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    ex = _execution(db, user, eid)
     if ex.status not in TERMINAL_EXEC:
         raise HTTPException(409, detail="execution has not finished")
     payload = db.get(NodePayload, ex.final_output_reference) if ex.final_output_reference else None
@@ -402,8 +484,8 @@ def result(eid: int, db: Session = Depends(get_db)):
 
 
 @router.get("/executions/{eid}/result/download")
-def download(eid: int, fmt: str = Query("md", pattern="^(md|json)$"), db: Session = Depends(get_db)):
-    ex = _execution(db, eid)
+def download(eid: int, fmt: str = Query("md", pattern="^(md|json)$"), user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    ex = _execution(db, user, eid)
     payload = db.get(NodePayload, ex.final_output_reference) if ex.final_output_reference else None
     if not payload:
         raise HTTPException(404, detail="no final result")
@@ -416,8 +498,8 @@ def download(eid: int, fmt: str = Query("md", pattern="^(md|json)$"), db: Sessio
 
 
 @router.get("/executions/{eid}/trace")
-def trace(eid: int, db: Session = Depends(get_db)):
-    ex = _execution(db, eid)
+def trace(eid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    ex = _execution(db, user, eid)
     sensitive = (ex.request.preferences or {}).get("privacy") in ("sensitive", "local_only")
     tel = {}
     for t in db.scalars(select(Telemetry).where(Telemetry.execution_id == eid).order_by(Telemetry.id)):
@@ -439,8 +521,8 @@ def trace(eid: int, db: Session = Depends(get_db)):
 
 
 @router.get("/executions/{eid}/nodes/{key}/output")
-def node_output(eid: int, key: str, db: Session = Depends(get_db)):
-    ex = _execution(db, eid)
+def node_output(eid: int, key: str, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    ex = _execution(db, user, eid)
     if (ex.request.preferences or {}).get("privacy") in ("sensitive", "local_only"):
         raise HTTPException(403, detail="intermediate outputs are hidden for sensitive requests")
     n = db.scalar(select(ExecutionNode).where(ExecutionNode.execution_id == eid, ExecutionNode.key == key))
@@ -454,8 +536,8 @@ def node_output(eid: int, key: str, db: Session = Depends(get_db)):
 
 
 @router.get("/executions/{eid}/explain")
-def explain(eid: int, db: Session = Depends(get_db)):
-    return explain_execution(db, _execution(db, eid))
+def explain(eid: int, user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return explain_execution(db, _execution(db, user, eid))
 
 
 # ------------------------------------------------------------------ analytics
@@ -471,27 +553,27 @@ def _filters(date_from: str | None = None, date_to: str | None = None, strategy:
 
 
 @router.get("/analytics/overview")
-def a_overview(f: dict = Depends(_filters), db: Session = Depends(get_db)):
-    return analytics.overview(db, **f)
+def a_overview(f: dict = Depends(_filters), user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return analytics.overview(db, user_id=user.id, **f)
 
 
 @router.get("/analytics/telemetry")
-def a_telemetry(f: dict = Depends(_filters), db: Session = Depends(get_db)):
-    return analytics.telemetry_series(db, **f)
+def a_telemetry(f: dict = Depends(_filters), user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return analytics.telemetry_series(db, user_id=user.id, **f)
 
 
 @router.get("/analytics/models")
-def a_models(f: dict = Depends(_filters), db: Session = Depends(get_db)):
-    return analytics.model_stats(db, **f)
+def a_models(f: dict = Depends(_filters), user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return analytics.model_stats(db, user_id=user.id, **f)
 
 
 @router.get("/analytics/strategies")
-def a_strategies(f: dict = Depends(_filters), db: Session = Depends(get_db)):
-    return analytics.strategy_stats(db, **f)
+def a_strategies(f: dict = Depends(_filters), user: User = Depends(auth.require_user), db: Session = Depends(get_db)):
+    return analytics.strategy_stats(db, user_id=user.id, **f)
 
 
 @router.get("/settings")
-def get_settings():
+def get_settings(_: User = Depends(auth.require_user)):
     return {"max_upload_mb": settings.max_upload_mb, "allowed_extensions": list(settings.allowed_extensions), "node_timeout_s": settings.node_timeout_s,
             "max_parallel_nodes": settings.max_parallel_nodes, "providers": provider_status(),
             "database": settings.database_url.split("///")[-1] if settings.database_url.startswith("sqlite") else "configured",
