@@ -282,19 +282,117 @@ def _generation_strategy(interp: TaskInterpretation, pol: Policy) -> StrategySpe
     S = lambda op: _sel(op, pol, interp)  # noqa: E731
     b.add("input", "input", "Request Input", "ingest_input", S("ingest_input"), "Captures the request.", "Entry point.", outputs=["request"])
     sel = S("generate_text")
-    b.add("generate", "model_inference", "Content Generation", "generate_text", sel, "Generates the requested content." if sel.processing_mode == "llm" else
-          "Deterministic outline from request terms (no language model configured).", "Core generation step.", config={"max_retries": pol.retries}, inputs=["request"], outputs=["draft"], deps=["input"])
-    b.add("validate", "validation", "Structure Validation", "validate_structure", S("validate_structure"), "Checks the draft has the expected sections.", "Guard against empty output.",
-          config={"required_keys": ["draft"], "required_aspects": [], "min_findings": 0, "threshold": 0.5}, outputs=["validation"], deps=["generate"])
-    b.add("report", "tool_execution", "Deliverable", "generate_report", S("generate_report"), "Formats the output.", "Deliverable.", config={"format": interp.output_format, "title": interp.primary_objective}, outputs=["report"], deps=["validate"])
-    b.add("output", "final_output", "Final Output", "final_output", S("final_output"), "Publishes the result.", "Terminal node.", inputs=["report"], outputs=["result"], deps=["report"])
-    return StrategySpec(name=pol.name.replace("Analysis", "Generation"), strategy_type=pol.type, description=f"Generation with the {pol.tier} model tier and structural validation.",
-                        objective=interp.primary_objective, nodes=b.nodes, edges=b.edges, policy=pol.__dict__)
+
+    if pol.type == "cost_efficient":
+        max_tok = 750
+        b.add(
+            "generate", "model_inference", "Lean Content Generation", "generate_text", sel,
+            "Generates a concise solution using the lowest-cost eligible model." if sel.processing_mode == "llm"
+            else "Deterministic outline from request terms (cost-efficient local fallback).",
+            "Minimizes token budget and latency with zero retries.",
+            config={"max_retries": 0, "max_tokens": max_tok}, inputs=["request"], outputs=["draft"], deps=["input"],
+        )
+        b.add(
+            "validate", "validation", "Basic Structure Check", "validate_structure", S("validate_structure"),
+            "Verifies non-empty output structure.", "Lightweight guard with minimal overhead.",
+            config={"required_keys": ["draft"], "required_aspects": [], "min_findings": 0, "threshold": 0.5},
+            outputs=["validation"], deps=["generate"],
+        )
+        b.add("report", "tool_execution", "Deliverable", "generate_report", S("generate_report"), "Formats the output.", "Deliverable.",
+              config={"format": interp.output_format, "title": interp.primary_objective}, outputs=["report"], deps=["validate"])
+        b.add("output", "final_output", "Final Output", "final_output", S("final_output"), "Publishes the result.", "Terminal node.",
+              inputs=["report"], outputs=["result"], deps=["report"])
+        desc = "Minimizes cost and latency with a lightweight model tier, 0 retries, and basic structural validation."
+
+    elif pol.type == "high_accuracy":
+        max_tok = 1800
+        b.add(
+            "analyze_reqs", "task_classification", "Requirements Decomposition", "classify_sentences", S("classify_sentences"),
+            "Extracts key constraints and requirement cues before synthesis.",
+            "Improves completeness by grounding generation on decomposed cues.",
+            inputs=["request"], outputs=["sentence_labels"], deps=["input"],
+        )
+        b.add(
+            "generate", "model_inference", "Primary Solution Synthesis", "generate_text", sel,
+            "Generates the full solution with the highest-tier model." if sel.processing_mode == "llm"
+            else "Deterministic scaffold from decomposed terms (no LLM configured).",
+            "Uses strongest available model tier with up to 2 retries.",
+            config={"max_retries": pol.retries, "max_tokens": max_tok}, inputs=["request"], outputs=["draft"], deps=["input", "analyze_reqs"],
+        )
+        if interp.complexity != "low":
+            rev_sel = _sel("generate_text", POLICIES["balanced"], interp)
+            b.add(
+                "independent_review", "model_inference", "Independent Verification Pass", "generate_text", rev_sel,
+                "Independently reviews assumptions, edge cases, and failure modes.",
+                "Parallel second-opinion pass reduces blind spots.",
+                config={"max_retries": 1, "max_tokens": 900, "role": "critic_review"},
+                inputs=["request"], outputs=["review_draft"], deps=["input", "analyze_reqs"],
+            )
+            b.add(
+                "merge", "data_transformation", "Consolidate & Cross-Check", "merge", S("merge"),
+                "Merges primary synthesis and independent verification.", "Combines parallel branches.",
+                inputs=["draft", "review_draft"], outputs=["draft"], deps=["generate", "independent_review"],
+            )
+            val_dep = ["merge"]
+        else:
+            val_dep = ["generate"]
+        b.add(
+            "validate", "validation", "Deep Structure & Completeness Check", "validate_structure", S("validate_structure"),
+            "Strictly validates required deliverables and structural completeness.", "High-threshold verification gate.",
+            config={"required_keys": ["draft"], "required_aspects": [], "min_findings": 0, "threshold": 0.85},
+            outputs=["validation"], deps=val_dep,
+        )
+        b.add("report", "tool_execution", "Deliverable", "generate_report", S("generate_report"), "Formats the verified output.", "Deliverable.",
+              config={"format": interp.output_format, "title": interp.primary_objective}, outputs=["report"], deps=["validate"])
+        b.add("output", "final_output", "Final Output", "final_output", S("final_output"), "Publishes the result.", "Terminal node.",
+              inputs=["report"], outputs=["result"], deps=["report"])
+        desc = "Maximizes completeness with requirement decomposition, strongest model tier, parallel independent verification, and strict validation."
+
+    else:  # balanced
+        max_tok = 1300
+        b.add(
+            "analyze_reqs", "task_classification", "Requirement Cue Extraction", "classify_sentences", S("classify_sentences"),
+            "Identifies key requirement cues from the request.", "Selective pre-analysis without extra LLM calls.",
+            inputs=["request"], outputs=["sentence_labels"], deps=["input"],
+        )
+        b.add(
+            "generate", "model_inference", "Balanced Solution Generation", "generate_text", sel,
+            "Generates a balanced solution using mid-tier model." if sel.processing_mode == "llm"
+            else "Deterministic outline from request terms (balanced local fallback).",
+            "Balances quality, latency, and cost with 1 retry.",
+            config={"max_retries": pol.retries, "max_tokens": max_tok}, inputs=["request"], outputs=["draft"], deps=["input", "analyze_reqs"],
+        )
+        b.add(
+            "validate", "validation", "Selective Structure Validation", "validate_structure", S("validate_structure"),
+            "Checks deliverable structure and key sections.", "Standard verification checkpoint.",
+            config={"required_keys": ["draft"], "required_aspects": [], "min_findings": 0, "threshold": 0.7},
+            outputs=["validation"], deps=["generate"],
+        )
+        b.add("report", "tool_execution", "Deliverable", "generate_report", S("generate_report"), "Formats the output.", "Deliverable.",
+              config={"format": interp.output_format, "title": interp.primary_objective}, outputs=["report"], deps=["validate"])
+        b.add("output", "final_output", "Final Output", "final_output", S("final_output"), "Publishes the result.", "Terminal node.",
+              inputs=["report"], outputs=["result"], deps=["report"])
+        desc = "Balances quality, latency, and cost with selective cue extraction, mid-tier generation, and standard validation."
+
+    return StrategySpec(
+        name=pol.name.replace("Analysis", "Generation"),
+        strategy_type=pol.type,
+        description=desc,
+        objective=interp.primary_objective,
+        nodes=b.nodes,
+        edges=b.edges,
+        policy=pol.__dict__,
+    )
 
 
 def signature(spec: StrategySpec) -> tuple:
-    return (tuple(sorted((n.operator, n.component_id, str(sorted((k, str(v)) for k, v in n.config.items() if k in ("top_k", "method", "max_words", "aspects")))) for n in spec.nodes)),
-            len(spec.edges))
+    return (
+        tuple(sorted(
+            (n.key, n.operator, n.component_id, str(sorted((k, str(v)) for k, v in n.config.items() if k in ("top_k", "method", "max_words", "aspects", "max_tokens", "max_retries", "threshold"))))
+            for n in spec.nodes
+        )),
+        len(spec.edges),
+    )
 
 
 class _LLMStrategyBundle(BaseModel):

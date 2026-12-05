@@ -106,3 +106,38 @@ def test_plan_revision_resets_approval_and_requires_reapproval(client):
     assert rev.json()["approved_at"] is None
     # Cannot execute until re-approved
     assert client.post("/api/executions", json={"strategy_id": sid}).status_code == 409
+
+
+def test_three_strategies_are_genuinely_different_with_separate_graphs(client):
+    r = client.post("/api/requests", data={"request_text": "Design a real-time speaker diarization pipeline for low-latency meetings"}).json()
+    client.post(f"/api/requests/{r['id']}/understand").raise_for_status()
+    g = client.post(f"/api/requests/{r['id']}/strategies/generate").json()
+    strats = g["strategies"]
+    assert len(strats) == 3
+    by_type = {s["strategy_type"]: s for s in strats}
+    assert set(by_type) == {"balanced", "high_accuracy", "cost_efficient"}
+
+    # Distinct stages/validation depths and projected compute/cost
+    assert by_type["cost_efficient"]["metrics"]["stages"] < by_type["balanced"]["metrics"]["stages"] <= by_type["high_accuracy"]["metrics"]["stages"]
+    assert by_type["cost_efficient"]["metrics"]["tokens"]["llm_output"] <= by_type["balanced"]["metrics"]["tokens"]["llm_output"]
+    assert by_type["cost_efficient"]["metrics"]["validation_depth"] == "Basic"
+    assert by_type["balanced"]["metrics"]["validation_depth"] == "Standard"
+    assert by_type["high_accuracy"]["metrics"]["validation_depth"] == "Extensive"
+
+    # Distinct Graph 1 (Architecture), Graph 2 (Solution Workflow), and Graph 3 (Inference Graph) per strategy
+    archs = {s["proposal"]["architecture_mermaid"] for s in strats}
+    wfs = {s["proposal"]["workflow_mermaid"] for s in strats}
+    infs = {s["proposal"]["execution_graph_mermaid"] for s in strats}
+    assert len(archs) == 3
+    assert len(wfs) == 3
+    assert len(infs) == 3
+    # Solution workflow describes speaker diarization/audio operations, NOT NeuroRoute's internal "Request Input"
+    for s in strats:
+        assert "Request Input" not in s["proposal"]["workflow_mermaid"]
+        assert "VAD" in s["proposal"]["workflow_mermaid"]
+        assert "Request Input" in s["proposal"]["execution_graph_mermaid"]
+
+    # Side-by-side comparison table exposes individual rows
+    cmp = client.post("/api/strategies/compare", json={"strategy_ids": [s["id"] for s in strats]}).json()
+    row_metrics = {row["metric"] for row in cmp["table"]}
+    assert {"Proposed approach", "Architecture", "Execution workflow", "Compute requirements"} <= row_metrics

@@ -22,7 +22,8 @@ CATEGORY_CUES: dict[str, dict[str, float]] = {
     "summarization": {"summarize": 3, "summarise": 3, "summary": 2.5, "tl;dr": 3, "overview": 1.5, "condense": 2.5, "key points": 2},
     "mathematical_computation": {"calculate": 3, "compute": 2.5, "evaluate": 1.0, "sum of": 2, "what is": 0.5,
                                  "percent": 1.5, "sqrt": 2.5, "equation": 1.5},
-    "general_generation": {"write": 2, "draft": 2, "generate": 1.5, "explain": 1.5, "describe": 1.2, "create": 1, "brainstorm": 2},
+    "general_generation": {"write": 2, "draft": 2, "generate": 1.5, "explain": 1.5, "describe": 1.2, "create": 1, "brainstorm": 2,
+                           "design": 2.5, "propose": 2.5, "architecture": 2.0, "solution": 1.5, "system": 1.5},
 }
 ARITH_RE = re.compile(r"(?:\d+(?:\.\d+)?\s*[-+*/^%]\s*)+\d+(?:\.\d+)?")
 

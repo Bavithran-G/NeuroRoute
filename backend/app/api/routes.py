@@ -330,8 +330,12 @@ def compare(body: CompareBody, user: User = Depends(auth.require_user), db: Sess
     comps = {s.id: {f"{n.operator}:{n.component_id}" for n in s.nodes} for s in rows}
     shared = set.intersection(*comps.values()) if comps else set()
     table = [{"metric": label, **{str(s.id): fn(s.comparison_metrics) for s in rows}} for label, fn in [
+        ("Proposed approach", lambda m: ((m.get("proposal") or {}).get("methodology") or "—")[:90]),
+        ("Architecture", lambda m: ((m.get("proposal") or {}).get("architecture_narrative") or "—")[:90]),
+        ("Execution workflow", lambda m: " → ".join(((m.get("proposal") or {}).get("workflow_steps") or [])[:4]) or "—"),
+        ("Compute requirements", lambda m: (((m.get("proposal") or {}).get("projected_resources") or {}).get("compute_summary") or "Unavailable")),
         ("Quality (heuristic)", lambda m: f"{m['quality']['label']} ({m['quality']['score']})"),
-        ("Estimated cost", lambda m: "unknown" if m["cost_usd"]["value"] is None else f"${m['cost_usd']['value']:.4f}"),
+        ("Estimated cost", lambda m: "Unavailable" if m["cost_usd"]["value"] is None else f"${m['cost_usd']['value']:.4f}"),
         ("Estimated latency (critical path)", lambda m: f"{m['latency_ms']['critical_path'] / 1000:.2f}s"),
         ("Tokens processed (est.)", lambda m: m["tokens"]["processed_local_count"]),
         ("LLM tokens (est.)", lambda m: m["tokens"]["llm_input"] + m["tokens"]["llm_output"]),

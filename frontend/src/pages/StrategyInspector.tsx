@@ -140,7 +140,7 @@ export default function StrategyInspector() {
               {planTab === "arch" && (
                 <div className="space-y-4">
                   <div>
-                    <div className="label mb-1">Recommended Architecture</div>
+                    <div className="label mb-1">Graph 1 · Proposed Solution Architecture</div>
                     <p className="text-[12.5px] text-mute mb-2">{s.proposal.architecture_narrative}</p>
                     {s.proposal.architecture_mermaid ? (
                       <Markdown text={`\`\`\`mermaid\n${s.proposal.architecture_mermaid}\n\`\`\``} />
@@ -149,11 +149,11 @@ export default function StrategyInspector() {
                     )}
                   </div>
                   <div>
-                    <div className="label mb-1">Proposed Implementation Workflow</div>
+                    <div className="label mb-1">Graph 2 · Proposed Solution Execution Workflow</div>
                     <Markdown text={`\`\`\`mermaid\n${s.proposal.workflow_mermaid}\n\`\`\``} />
                   </div>
                   <div>
-                    <div className="label mb-1">Planned Execution Graph</div>
+                    <div className="label mb-1">Graph 3 · NeuroRoute Internal Inference Graph</div>
                     <Markdown text={`\`\`\`mermaid\n${s.proposal.execution_graph_mermaid}\n\`\`\``} />
                   </div>
                 </div>

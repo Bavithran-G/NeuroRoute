@@ -78,7 +78,7 @@ def _node_tokens(node, T: int, chunk_words: int, top_k: int) -> tuple[int, int]:
     if op == "generate_report":
         return 900, 900
     if op == "generate_text":
-        return 200, 1200
+        return max(150, T), int(node.config.get("max_tokens", 1200))
     return 50, 20
 
 
@@ -141,7 +141,15 @@ def estimate(spec: StrategySpec, interp: TaskInterpretation, calibration: dict |
     q = 35 + 8 * max(tiers or [1])
     q += {"hybrid": 8, "tfidf": 6, "bm25": 4}.get(pol.get("retrieval") or "", 0) + min(8, top_k)
     vals = {n.operator for n in spec.nodes if n.node_type == "validation"}
-    vdepth = "Extensive" if len(vals) >= 2 or "validate_statistics" in vals and pol.get("type") == "high_accuracy" else "Standard" if vals & {"validate_evidence", "validate_statistics", "verify_math"} else "Basic"
+    val_thresh = max((float(n.config.get("threshold", 0.5)) for n in spec.nodes if n.node_type == "validation"), default=0.5)
+    has_indep = pol.get("independent_check") or any(n.key == "independent_review" for n in spec.nodes)
+    vdepth = (
+        "Extensive"
+        if len(vals) >= 2 or has_indep or ("validate_statistics" in vals and pol.get("type") == "high_accuracy") or val_thresh >= 0.85
+        else "Standard"
+        if (vals & {"validate_evidence", "validate_statistics", "verify_math"}) or val_thresh >= 0.7
+        else "Basic"
+    )
     q += {"Extensive": 16, "Standard": 10, "Basic": 4}[vdepth]
     q += 4 if "decide" in ops else 0
     q += 6 if ops.count("analyze_aspects") > 2 or ops.count("analyze_trends") + ops.count("detect_anomalies") + ops.count("analyze_correlations") >= 3 else 0

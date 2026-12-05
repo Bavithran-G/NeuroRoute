@@ -144,11 +144,11 @@ def understand(request_text: str, attachments: list[dict], prefs: Preferences, o
     text = request_text.strip()
     low = f" {text.lower()} {(output_requirements or '').lower()} "
     kinds = [a["kind"] for a in attachments]
-    candidate_fields = _extraction_fields(text)
-    aspect_like = any(any(syn in f for syns in ASPECT_SYNONYMS.values() for syn in syns) for f in candidate_fields)
-    category, scores, basis = classify(text, kinds, None if aspect_like else candidate_fields)
     has_doc = any(k in ("pdf", "text") for k in kinds)
     has_csv = "csv" in kinds
+    candidate_fields = _extraction_fields(text) if (has_doc or "extract" in low or "parse" in low) else []
+    aspect_like = any(any(syn in f for syns in ASPECT_SYNONYMS.values() for syn in syns) for f in candidate_fields)
+    category, scores, basis = classify(text, kinds, None if aspect_like else candidate_fields)
     aspects = _detect_aspects(low, category)
     fields = _extraction_fields(text) if category == "information_extraction" else []
     if fields:

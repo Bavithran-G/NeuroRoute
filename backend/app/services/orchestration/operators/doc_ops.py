@@ -86,9 +86,12 @@ def embed_chunks(ctx: OpContext) -> OpResult:
                     notes=[f"TF-IDF index: {len(idx['vocabulary'])} terms x {len(chunks)} chunks"])
 
 
-@operator("classify_sentences", inputs=["chunks"], outputs=["sentence_labels"])
+@operator("classify_sentences", outputs=["sentence_labels"])
 def classify_sentences(ctx: OpContext) -> OpResult:
-    chunks = require(ctx, "chunks")
+    chunks = ctx.inputs.get("chunks")
+    if chunks is None:
+        req = require(ctx, "request")
+        chunks = [{"id": "req_0", "text": req.get("text", "")}]
     aspects = ctx.config.get("aspects") or ["contributions", "limitations", "methods", "results", "future_work"]
     doc_aspects = [a for a in aspects if a in tx.ASPECT_CUES] or ["contributions", "limitations", "methods", "results"]
     labels, counts = [], {}
